@@ -106,11 +106,10 @@ def chroma_pt_error_by_rf_offset(
     return errors
 
 
-def frame_from_orbit(orbit: pd.DataFrame, twiss: pd.DataFrame) -> pd.DataFrame:
+def frame_from_orbit(orbit: pd.DataFrame) -> pd.DataFrame:
     """Build the orbit-zero reference from the *measured* nominal-RF closed orbit.
 
     Must be measured: a dipole error is degenerate with the dispersive orbit at a single momentum.
-    *twiss* is unused; kept for a stable call signature.
     """
     orbit_zero = pd.DataFrame({"x": orbit["X"].astype(float)}, index=orbit.index)
     orbit_zero["y"] = orbit["Y"].astype(float) if "Y" in orbit else 0.0
@@ -148,7 +147,7 @@ def estimate_pt_by_rf_offset(
             "The RF-offset-0 orbit is required as the momentum reference: pt is "
             "estimated as an offset from it, not absolutely."
         )
-    frame = frame_from_orbit(orbits[0.0], twiss)
+    frame = frame_from_orbit(orbits[0.0])
     estimates = {offset: estimate_pt(orbit, twiss, frame) for offset, orbit in orbits.items()}
     for offset, pt in sorted(estimates.items()):
         logger.info("RF offset %+g mm -> pt %+.4e (relative to nominal RF)", offset, pt)

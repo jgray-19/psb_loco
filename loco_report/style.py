@@ -19,6 +19,14 @@ OTHER_COLOUR = "#009E73"
 CASE_COLOURS = ("#0072B2", "#D55E00", "#009E73", "#CC79A7")
 OVERLAY_COLOURS = (*CASE_COLOURS, "#E69F00", "#56B4E9")
 START_COLOUR = "0.35"
+
+
+def case_colour(page, slug: str) -> str:
+    """One colour per case, fixed by its place on the page, so a case keeps its colour in every figure."""
+    return OVERLAY_COLOURS[page.cases.index(slug) % len(OVERLAY_COLOURS)]
+
+
+
 PREFIT_COLOUR = "0.6"
 
 # k1 = 0.7289 over a 0.5036 m QFO; 2*pi/32 over 32 dipoles.
@@ -141,10 +149,10 @@ def legend_handles(elements) -> list[Patch]:
     return [Patch(facecolor=c, label=t) for c, t in swatches if c in kinds]
 
 
-def panels(count: int, *, sharex: bool = True, sharey: bool = False):
-    """A page-width figure of at most MAX_PANELS stacked axes."""
-    if not 1 <= count <= MAX_PANELS:
-        raise ValueError(f"{count} panels; the cap is {MAX_PANELS}")
+def panels(count: int, *, sharex: bool = True, sharey: bool = False, limit: int = MAX_PANELS):
+    """A page-width figure of at most *limit* stacked axes."""
+    if not 1 <= count <= limit:
+        raise ValueError(f"{count} panels; the cap is {limit}")
     figure, axes = plt.subplots(
         count, 1, figsize=(FIGURE_WIDTH, PANEL_HEIGHT * count),
         sharex=sharex, sharey=sharey, constrained_layout=True,

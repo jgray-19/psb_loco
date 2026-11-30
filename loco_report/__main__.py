@@ -13,7 +13,7 @@ from loco_common.campaign import (
     NORMAL_PAGE_CAMPAIGNS,
     Campaign,
 )
-from loco_common.case_names import PLANES_PHRASE
+from loco_common.case_names import SCENARIO_PAGE
 from loco_common.fit_mode import FitMode, fit_mode_by_slug
 from loco_common.model import (
     DEFAULT_SEQUENCE_FILE,
@@ -52,6 +52,7 @@ def draw(results: Results, spec: PageSpec, output: Path) -> list[Path]:
     for suffix in (".dk1l", ".tilt", ".dk0sl", ".dk1sl"):
         written += figures.family_significance(results, page, suffix, output)
     written += figures.gains(results, page, output)
+    written += figures.bpm_rolls(results, page, output)
     written += figures.optics(results, page, output)
     written += figures.phase_advance(results, page, output)
     written += figures.case_tunes(results, page, output)
@@ -69,7 +70,7 @@ def render_page(spec: PageSpec, campaigns, mode: FitMode, destination: Path,
                 positions: dict[str, float]) -> str:
     """One page, tabbed over the campaigns, showing only figures that exist."""
     relative = render.prefix(FIGURE_ROOT, destination)
-    blocks: list[str] = []
+    blocks: list[str] = [render.legend_key(spec.page)]
     for section in spec.sections:
         tabs = {}
         if section.table:
@@ -94,8 +95,8 @@ def render_page(spec: PageSpec, campaigns, mode: FitMode, destination: Path,
         if tabs:
             blocks += [render.heading(section.heading), render.tabbed(tabs)]
     statement = (
-        f"PSB ring 3 · {mode.label.lower()} · {_planes(spec)} · "
-        f"{len(campaigns)} machine configurations as tabs."
+        f"PSB ring 3 · {mode.label.lower()} · delta orbits · "
+        f"{len(campaigns)} machine configurations as tabs.\n\n{spec.page.lede}"
     )
     return render.page(spec.title, statement, blocks)
 
@@ -114,11 +115,6 @@ def specs_for(mode: FitMode, specs: list[PageSpec]) -> list[PageSpec]:
     """The pages this momentum mode has fits for."""
     del mode
     return specs
-
-
-def _planes(spec: PageSpec) -> str:
-    """The page's orbit-matching mode in words, or a note that it mixes them."""
-    return PLANES_PHRASE.get(spec.page.planes, "mixed orbit-matching modes")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -188,24 +184,26 @@ def render_index(campaigns, modes, specs, positions) -> str:
         for spec in specs_for(mode, specs):
             page_file = page_path_name(mode, spec)
             for slug in spec.page.cases:
-                found = [
-                    campaign.label for campaign in campaigns
-                    if Results(campaign, mode, positions).has(slug)
-                ]
-                rows.append([
-                    f"[{spec.title}]({page_file})",
-                    spec.page.label(slug),
-                    f"{len(found)} of {len(campaigns)}",
-                ])
+                for campaign in campaigns:
+                    results = Results(campaign, mode, positions)
+                    quality = results.has(slug) and render.fit_quality_row(results.summary(slug))
+                    if quality:
+                        rows.append([f"[{spec.title}]({page_file})", campaign.label, *quality])
         if rows:
             blocks += [
                 render.heading(mode.label),
-                render.table(["page", "fitted option", "configurations with a fit"], rows),
+                render.table(
+                    ["fitted option", "configuration", "$\\chi^2$", "residuals", "parameters",
+                     "$\\chi^2$ / residual", "$\\chi^2$ / (residuals $-$ parameters)",
+                     "iterations", "stopped"],
+                    rows,
+                ),
             ]
     statement = (
         f"Every fit on this working point. {len(campaigns)} machine configurations, "
         f"shown as tabs on each page: "
-        + ", ".join(campaign.label for campaign in campaigns) + "."
+        + ", ".join(campaign.label for campaign in campaigns) + ". "
+        "$\\chi^2$ is the fit's objective: the inverse-variance weighted residuals plus the Gaussian priors."
     )
     return render.page("Results", statement, blocks)
 
@@ -225,7 +223,7 @@ def write_studies(direction: str, campaigns, modes) -> None:
              campaigns, FIGURE_ROOT, scenario_root, path)),
         (tree / "reports" / "scenarios.md",
          lambda path: studies.render_scenario_page(
-             campaigns, scenario_root, modes, path)),
+             campaigns, scenario_root, modes, path, SCENARIO_PAGE)),
     )
     for path, build in targets:
         path.parent.mkdir(parents=True, exist_ok=True)

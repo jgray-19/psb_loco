@@ -20,9 +20,10 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from adelmo.machine.accelerators.psb import PSB as OptimiserPSB
-from adelmo.machine.mad.optimising_mad_interface import GradientDescentMadInterface
-from adelmo.machine.mad.machine_state import merge_machine_states
+from accelmo.machine.accelerators.psb import PSB as OptimiserPSB
+from accelmo.backend.madng.interface import MadInterface
+from accelmo.fitting.bpm_readout import bpm_gain_name, bpm_roll_name, readout_matrices
+from accelmo.machine.machine_state import merge_machine_states
 from tmom_recon.physics.closed_orbit import fit_dispersion, measure_dispersion
 
 from loco_common.campaign import Campaign, add_campaign_argument, campaign_by_slug
@@ -78,9 +79,7 @@ def measured_targets(model, campaign: Campaign):
         sequence_file=model.sequence_file,
         kinetic_energy=model.kinetic_energy,
     )
-    pt = chroma_pt_by_rf_offset(
-        campaign.chroma_file, sorted(absolute), momentum_accelerator
-    )
+    pt = chroma_pt_by_rf_offset(campaign.chroma_file, sorted(absolute), momentum_accelerator)
     pt_error = chroma_pt_error_by_rf_offset(
         campaign.chroma_file, sorted(absolute), momentum_accelerator
     )
@@ -88,9 +87,7 @@ def measured_targets(model, campaign: Campaign):
         raw_by_offset, pt, pt_error, model_twiss(model, chrom=True)
     )
     # Trims are applied as nominal + dk on the machine's corrector values.
-    deltas = trim_settings(
-        measured_orbits(0.0, points=points, orbit_by_path=orbit_by_path)
-    )
+    deltas = trim_settings(measured_orbits(0.0, points=points, orbit_by_path=orbit_by_path))
     return deltas, absolute, pt, measured_dispersion_error
 
 
@@ -143,9 +140,10 @@ def open_full_interface(model):
         errors={"quad": {"k1", "k0s", "k1s"}, "bend": {"k0"}},
         misalignments={"quad": {"dy", "tilt"}},
     )
-    return GradientDescentMadInterface(
+    return MadInterface(
         accelerator=accelerator,
         machine_state=merge_machine_states(model.corrector_knobs, model.tune_knobs) or None,
+        create_knobs=True,
     )
 
 
@@ -168,9 +166,9 @@ def corrector_value(interface, standing: dict[str, float], knob: str) -> float:
     """The corrector's standing value, else the one the MAD environment holds for it."""
     if knob in standing:
         return standing[knob]
-    from adelmo.machine.mad.machine_state import read_state
+    from accelmo.backend.madng.machine_state import get_vars
 
-    return read_state(interface.mad, interface.py_name, [knob])[knob]
+    return get_vars(interface.mad, interface.py_name, [knob])[knob]
 
 
 def set_corrector(interface, knob: str, value: float) -> None:
@@ -178,13 +176,26 @@ def set_corrector(interface, knob: str, value: float) -> None:
     interface.mad.send(f"MADX['{knob}'] = {value:.15e}")
 
 
-def predict(open_interface, model, targets, *, high_order: bool = False, gains: pd.Series | None = None):
+def read_out(orbit: pd.DataFrame, gains: pd.Series) -> pd.DataFrame:
+    """What the fitted BPM gains and rolls make of *orbit* (columns ``x``, ``y``), per BPM."""
+    params = np.array(
+        [[gains.get(bpm_gain_name(plane, bpm), 0.0) for plane in PLANES] + [gains.get(bpm_roll_name(bpm), 0.0)]
+         for bpm in orbit.index]
+    )
+    matrices, _, _ = readout_matrices(params)
+    read = np.einsum("nij,nj->ni", matrices, orbit[list(PLANES)].to_numpy())
+    return pd.DataFrame(read, index=orbit.index, columns=list(PLANES))
+
+
+def predict(
+    open_interface, model, targets, *, high_order: bool = False, gains: pd.Series | None = None
+):
     """Model predictions for the three common targets, aligned to the BPMs.
 
     *open_interface* is a factory: a lattice can fail to close off-momentum and MAD-NG is
     unreliable after an error, so each off-momentum point gets a fresh process and a failure becomes ``NaN``.
     ``high_order`` is passed to :func:`orbit_at`. *gains* (a fit's ``gains.csv``) scales each delta-orbit kick by
-    ``1 + corrgain`` and each BPM reading by ``1 + bpmgain``; the closed and dispersion orbits are not scaled, as the fit did not use them.
+    ``1 + corrgain`` and puts every BPM reading (delta, closed and so dispersion orbits) through the fitted gain and roll.
     """
     gains = gains if gains is not None else pd.Series(dtype=float)
     deltas, absolute, pt, _measured_dispersion_error = targets
@@ -199,15 +210,17 @@ def predict(open_interface, model, targets, *, high_order: bool = False, gains: 
     delta_rows = []
     for setting in deltas:
         base = corrector_value(interface, standing, setting.knob)
-        kick = setting.dk * (1.0 + gains.get(f"corrgain.{lsa_to_element(setting.corrector).split('.', 1)[1]}", 0.0))
+        kick = setting.dk * (
+            1.0 + gains.get(f"corrgain.{lsa_to_element(setting.corrector).split('.', 1)[1]}", 0.0)
+        )
         set_corrector(interface, setting.knob, base + kick)
         kicked = orbit_at(interface, high_order=high_order)
         set_corrector(interface, setting.knob, base)
         difference = kicked - nominal[0.0]
         target = setting.orbit
         common = difference.index.intersection(target.index)
+        read = read_out(difference.loc[common], gains)
         for plane in PLANES:
-            bpm_gain = np.array([gains.get(f"bpmgain.{plane}.{bpm}", 0.0) for bpm in common])
             delta_rows.append(
                 pd.DataFrame(
                     {
@@ -215,7 +228,7 @@ def predict(open_interface, model, targets, *, high_order: bool = False, gains: 
                         "offset_k": setting.offset_k,
                         "plane": plane,
                         "bpm": common,
-                        "model": (1.0 + bpm_gain) * difference.loc[common, plane].to_numpy(),
+                        "model": read[plane].to_numpy(),
                         "measured": target.loc[common, MEASURED_COLUMN[plane]].to_numpy(),
                         "error": target.loc[common, MEASURED_ERROR_COLUMN[plane]].to_numpy(),
                     }
@@ -243,6 +256,7 @@ def predict(open_interface, model, targets, *, high_order: bool = False, gains: 
     for offset in absolute:
         target = absolute[offset]
         common = nominal[offset].index.intersection(target.index)
+        read = read_out(nominal[offset].loc[common], gains)
         for plane in PLANES:
             absolute_rows.append(
                 pd.DataFrame(
@@ -251,7 +265,7 @@ def predict(open_interface, model, targets, *, high_order: bool = False, gains: 
                         "pt": pt[offset],
                         "plane": plane,
                         "bpm": common,
-                        "model": nominal[offset].loc[common, plane].to_numpy(),
+                        "model": read[plane].to_numpy(),
                         "measured": target.loc[common, MEASURED_COLUMN[plane]].to_numpy(),
                         "error": target.loc[common, MEASURED_ERROR_COLUMN[plane]].to_numpy(),
                     }
@@ -296,8 +310,7 @@ def score(delta_frame, absolute_frame, dispersion_frame) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--matrix", type=Path, default=None)
-    parser.add_argument("--sequence-file", type=Path,
-                        default=DEFAULT_SEQUENCE_FILE)
+    parser.add_argument("--sequence-file", type=Path, default=DEFAULT_SEQUENCE_FILE)
     parser.add_argument("--output", type=Path, default=None)
     add_campaign_argument(parser)
     add_fit_mode_argument(parser)
@@ -311,7 +324,9 @@ def main() -> None:
         ),
     )
     parser.add_argument(
-        "--options", nargs="+", default=None,
+        "--options",
+        nargs="+",
+        default=None,
         help=(
             "Score only these fit directories, plus the start model. Default is "
             "every fit in --matrix. Re-scoring the handful of cases a report page "
@@ -319,7 +334,8 @@ def main() -> None:
         ),
     )
     parser.add_argument(
-        "--merge", action="store_true",
+        "--merge",
+        action="store_true",
         help="Concatenate the per-shard scoreboards into scoreboard.csv and exit.",
     )
     args = parser.parse_args()
@@ -369,10 +385,7 @@ def main() -> None:
     # The start model is the control: what the lattice predicts before any fit.
     for run in todo:
         name = "start-model" if run is None else run.name
-        fitted = (
-            None if run is None
-            else pd.read_csv(run / "knobs.csv").set_index("knob")["value"]
-        )
+        fitted = None if run is None else pd.read_csv(run / "knobs.csv").set_index("knob")["value"]
 
         def open_configured(fitted=fitted):
             interface = open_full_interface(model)

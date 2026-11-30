@@ -397,6 +397,18 @@ def optics_values_along_s(
                     block(source, "coupling", rdt, frame.index, frame[column],
                           frame.get(f"{rdt}_err"))
 
+    # Amplitude beta with each gain fit's BPM gains divided out of the turn-by-turn data.
+    for fit_slug, case, word in LOCO_OPTICS_FITS:
+        gained = campaign.optics_dir / f"measured_{case}.parquet"
+        if "gains" not in word or not gained.exists():
+            continue
+        corrected = pd.read_parquet(gained)
+        for plane in ("x", "y"):
+            column = f"beta_{plane}_amp"
+            if column in corrected.columns:
+                block(f"measured_amp_{fit_slug}", "beta", plane, corrected.index,
+                      corrected[column], corrected.get(f"{column}_err"))
+
     phase_path = campaign.optics_dir / "measured_phase.parquet"
     if phase_path.exists():
         phase = pd.read_parquet(phase_path)
@@ -489,6 +501,20 @@ PERTURBATION_FIGURES = (
 )
 
 
+def _measured_pair(values, source, quantity, plane, baseline, campaign, fallback):
+    """The measured (value, uncertainty) pair per BPM, aligned to ``fallback``'s rows, for error bars."""
+    selection = (
+        (values["source"] == source) & (values["quantity"] == quantity)
+        & (values["plane"] == plane)
+    )
+    base = values[selection & (values["campaign"] == baseline.slug)]
+    block = values[selection & (values["campaign"] == campaign.slug)]
+    pair = block.merge(
+        base[["name", "value", "uncertainty"]], on="name", suffixes=("", "_base"),
+    )
+    return fallback[["name"]].merge(pair, on="name", how="left").reset_index(drop=True)
+
+
 def figure_perturbation_effect(
     summaries: list[tuple[object, dict]], values: pd.DataFrame,
     positions: dict[str, float], output: Path,
@@ -506,8 +532,12 @@ def figure_perturbation_effect(
     for stem, quantity, measured_source, description in PERTURBATION_FIGURES:
         ylabel, relative = PERTURBATION_AXIS[quantity]
         fit_slug, _, fit_label = fit
+        measured_label = "measured"
+        gained_source = f"measured_amp_{fit_slug}"
+        if measured_source == "measured_amp" and (values["source"] == gained_source).any():
+            measured_source, measured_label = gained_source, "measured, BPM gains divided out"
         sources = (
-            (measured_source, "measured"),
+            (measured_source, measured_label),
             (f"loco_{fit_slug}", f"fitted model, {fit_label}"),
         )
         # sharey="row": separate scales hid a fit six times too small.
@@ -540,12 +570,16 @@ def figure_perturbation_effect(
                     if pair.empty:
                         continue
                     difference = pair["value"] - pair["value_base"]
+                    # The fitted model has no error of its own: it carries the measurement's.
+                    pair = _measured_pair(
+                        values, measured_source, quantity, plane, baseline, campaign, pair,
+                    )
                     # Independent measurements: errors add in quadrature.
                     error = np.hypot(pair["uncertainty"], pair["uncertainty_base"])
                     if relative:
                         error = 100 * np.hypot(
                             error / pair["value_base"],
-                            difference * pair["uncertainty_base"]
+                            (pair["value"] - pair["value_base"]) * pair["uncertainty_base"]
                             / pair["value_base"] ** 2,
                         )
                         difference = 100 * difference / pair["value_base"]

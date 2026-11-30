@@ -11,7 +11,6 @@ per corrector setting.
 from __future__ import annotations
 
 import argparse
-import json
 import logging
 import shutil
 import subprocess
@@ -24,23 +23,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from loco_common.campaign import add_campaign_argument, campaign_by_slug
 from loco_common.case_names import every_page_case, parse_case
-from loco_common.fit_mode import (
-    MULTI,
-    SINGLE,
-    add_fit_mode_argument,
-    fit_mode_by_slug,
-    result_is_valid,
-)
+from loco_common.fit_mode import add_fit_mode_argument, fit_mode_by_slug, result_is_valid
 
 logger = logging.getLogger(__name__)
 
-#: The multi-momentum absolute cases warm-start from the single-momentum fit of the same case.
-PREVIOUS_MODE = {MULTI.slug: SINGLE}
-
 #: Which case family letter frees which ``--errors`` token.
-ERROR_TOKENS = {"k1": "quad:k1", "b": "bend:k0", "k0s": "quad:k0s", "k1s": "quad:k1s"}
+ERROR_TOKENS = {"k1": "quad:k1", "k0s": "quad:k0s", "k1s": "quad:k1s"}
 #: Which case family letter frees which ``--misalign`` token.
-MISALIGN_TOKENS = {"dy": "quad:dy", "t": "quad:tilt"}
+MISALIGN_TOKENS = {"t": "quad:tilt"}
+#: Tilt width in a gain fit: at 5e-3 the inverted rolls reach 17 mrad rms with the same scores.
+GAIN_TILT_SIGMA = "quad_tilt=1e-3"
+
+#: Gain fits free BPM and corrector gains; the DVT mean gain is held at 0 (BPMs take the y scale).
+ZERO_MEAN_GAINS = "DVT.*"
+
 
 def command(
     slug: str,
@@ -48,70 +44,36 @@ def command(
     sequence_file: Path,
     output_root: Path,
     momentum_mode: str = "single",
-    *,
-    phase_constraint: bool = False,
-    phase_weight: float = 1.0,
 ) -> list[str]:
     case = parse_case(slug)
     mode = fit_mode_by_slug(momentum_mode)
     campaign_object = campaign_by_slug(campaign)
     rf_offsets = mode.rf_offsets_for(campaign_object)
-    if phase_constraint and mode.slug != "multi":
-        raise ValueError("--phase-constraint requires --momentum-mode multi")
     argv = [
         sys.executable, "-m", "poco.run_poco",
         "--campaign", campaign,
         "--sequence-file", str(sequence_file),
         "--output", str(output_root / slug),
     ]
-    if case.planes != "none":
-        argv += ["--absolute-planes", *list(case.planes)]
     errors = [ERROR_TOKENS[f] for f in case.family_list if f in ERROR_TOKENS]
     misalign = [MISALIGN_TOKENS[f] for f in case.family_list if f in MISALIGN_TOKENS]
     argv += ["--errors", *(errors or ["none"])]
     if misalign:
         argv += ["--misalign", *misalign]
     if "g" in case.family_list:
-        argv += ["--fit-gains"]
+        argv += ["--fit-gains", "--zero-mean-gain-pattern", ZERO_MEAN_GAINS, "--knob-sigma", GAIN_TILT_SIGMA]
+        if "r" in case.family_list:
+            argv += ["--fit-bpm-roll"]
     if case.lump != "none":
         argv += ["--group-quadrupoles-by-cell"]
     if rf_offsets != (0.0,):
         argv += ["--rf-offsets", *(f"{offset:g}" for offset in rf_offsets)]
     if mode.batch_momenta:
         argv += ["--batch-momenta"]
-    if mode.slug != "single" and case.planes != "none":
-        previous = PREVIOUS_MODE[mode.slug]
-        initial = previous.results_root(campaign_by_slug(campaign)) / slug / "knobs.csv"
-        argv += ["--initial-knobs", str(initial)]
-    if phase_constraint:
-        argv += ["--phase-constraint"]
-        if phase_weight != 1.0:
-            argv += ["--phase-weight", f"{phase_weight:g}"]
     return argv
 
 
-def staged_result_is_valid(
-    directory: Path,
-    *,
-    require_warm_start: bool,
-    expected_initial: Path | None = None,
-) -> bool:
-    if not result_is_valid(directory):
-        return False
-    if not require_warm_start:
-        return True
-    summary = json.loads((directory / "summary.json").read_text())
-    recorded = summary.get("args", {}).get("initial_knobs")
-    if not recorded:
-        return False
-    if expected_initial is None:
-        return True
-    return Path(recorded).resolve() == expected_initial.resolve()
-
-
-def run_case(
-    argv: list[str], destination: Path, log: Path, *, require_warm_start: bool
-) -> bool:
+def run_case(argv: list[str], destination: Path, log: Path) -> bool:
     """Run into a sibling staging directory and publish only a valid fit."""
     destination.parent.mkdir(parents=True, exist_ok=True)
     staging_root = Path(tempfile.mkdtemp(prefix=f".{destination.name}.staging-", dir=destination.parent))
@@ -120,9 +82,7 @@ def run_case(
     staged_argv[staged_argv.index("--output") + 1] = str(staged)
     with log.open("w") as handle:
         result = subprocess.run(staged_argv, stdout=handle, stderr=subprocess.STDOUT, check=False)
-    if result.returncode or not staged_result_is_valid(
-        staged, require_warm_start=require_warm_start
-    ):
+    if result.returncode or not result_is_valid(staged):
         shutil.rmtree(staging_root)
         return False
 
@@ -146,29 +106,9 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--log-dir", type=Path, default=Path("/tmp/campaign_fits"))
     parser.add_argument("--cases", nargs="+", default=None, help="Case slugs; default is every page case.")
-    parser.add_argument(
-        "--phase-constraint",
-        action="store_true",
-        help=(
-            "Add the phase-advance constraint (docs/studies/phase-advance-constraint.md) "
-            "to every case. Requires --momentum-mode multi and the campaign's "
-            "optics at every RF offset (scripts/measured_optics.py --optics-folders "
-            "all). Writes to a separate '_phase'-suffixed results root unless "
-            "--output overrides it."
-        ),
-    )
-    parser.add_argument(
-        "--phase-weight",
-        type=float,
-        default=1.0,
-        help="Passed through to run_poco.py's --phase-weight; see its help.",
-    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-
-    if args.phase_constraint and args.momentum_mode != "multi":
-        raise SystemExit("--phase-constraint requires --momentum-mode multi")
 
     from loco_common.model import DEFAULT_SEQUENCE_FILE
 
@@ -176,68 +116,25 @@ def main() -> None:
     mode = fit_mode_by_slug(args.momentum_mode)
     sequence_file = args.sequence_file or DEFAULT_SEQUENCE_FILE
     default_root = mode.results_root(campaign)
-    if args.phase_constraint and args.output is None:
-        default_root = default_root.with_name(f"{default_root.name}_phase")
     output_root = args.output or default_root
     args.log_dir.mkdir(parents=True, exist_ok=True)
 
     cases = args.cases or every_page_case()
     for slug in cases:
-        case = parse_case(slug)
-        warm_start = mode.slug != "single" and case.planes != "none"
         argv = command(
             slug, campaign.slug, sequence_file, output_root, mode.slug,
-            phase_constraint=args.phase_constraint, phase_weight=args.phase_weight,
         )
         if args.dry_run:
             print(" ".join(argv))
             continue
-        if warm_start:
-            # Only the mode the warm start is read from.
-            prerequisite = PREVIOUS_MODE[mode.slug]
-            prerequisite_destination = prerequisite.results_root(campaign) / slug
-            if not staged_result_is_valid(prerequisite_destination, require_warm_start=False):
-                prerequisite_argv = command(
-                    slug,
-                    campaign.slug,
-                    sequence_file,
-                    prerequisite.results_root(campaign),
-                    prerequisite.slug,
-                )
-                prerequisite_log = (
-                    args.log_dir / f"{campaign.slug}__{prerequisite.slug}__{slug}.log"
-                )
-                logger.info(
-                    "=== %s warm start %s -> %s", prerequisite.label, slug, prerequisite_log
-                )
-                if not run_case(
-                    prerequisite_argv,
-                    prerequisite_destination,
-                    prerequisite_log,
-                    require_warm_start=False,
-                ):
-                    logger.error(
-                        "FAILED %s warm start %s (see %s)",
-                        prerequisite.label,
-                        slug,
-                        prerequisite_log,
-                    )
-                    continue
         destination = output_root / slug
-        expected_initial = (
-            Path(argv[argv.index("--initial-knobs") + 1]) if warm_start else None
-        )
-        if staged_result_is_valid(
-            destination,
-            require_warm_start=warm_start,
-            expected_initial=expected_initial,
-        ):
+        if result_is_valid(destination):
             logger.info("skip %s (already fitted)", slug)
             continue
         log = args.log_dir / f"{campaign.slug}__{mode.slug}__{slug}.log"
         logger.info("=== %s -> %s", slug, log)
         started = time.monotonic()
-        succeeded = run_case(argv, destination, log, require_warm_start=warm_start)
+        succeeded = run_case(argv, destination, log)
         elapsed = time.monotonic() - started
         if not succeeded:
             logger.error("FAILED %s after %.0f s (see %s)", slug, elapsed, log)

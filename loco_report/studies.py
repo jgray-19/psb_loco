@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from loco_common.case_names import DELTA_PAGE, LOCO_OPTICS_FITS, parse_case
+from loco_common.case_names import LOCO_OPTICS_FITS, Page, parse_case
 from loco_report import render
 from loco_report.data import read_json
 from loco_report.style import FAMILIES
@@ -186,11 +186,38 @@ TOP_SCENARIO_FIGURES = (
 )
 
 
+def perturbation_intro(case: str, word: str) -> str:
+    """What the two columns of the perturbation figures are, for one fit."""
+    text = (
+        "**Left:** measured, from each scenario's AC-dipole turn-by-turn, minus the "
+        "baseline's value at the same BPM. Bars are omc3's error and the kick bootstrap, "
+        "added in quadrature for the two scenarios.  \n"
+        f"**Right:** optics at the BPMs of the lattice fitted with {word} (`{case}`) "
+        "to each scenario, minus the baseline's fitted lattice. Bars are the left "
+        "column's measured bars; the fit has none of its own.  \n"
+    )
+    if "gains" in word:
+        text += (
+            "**Amplitude beta:** left is rerun through harpy and omc3 with this fit's "
+            "BPM gains divided out of the turn-by-turn data, one rerun per campaign, baseline included, "
+            "with that campaign's own fitted gains. Right is the lattice beta, the same "
+            "curves as the phase figure."
+        )
+    else:
+        text += (
+            "**Amplitude beta:** left is beta from the BPM amplitudes as measured, not "
+            "corrected by any gain. Right is the lattice beta, the same curves as "
+            "the phase figure."
+        )
+    return text
+
+
 def render_scenario_page(campaigns, scenario_root: Path, modes,
-                         destination: Path) -> str:
-    """The error-injection configurations against the unperturbed baseline."""
+                         destination: Path, page: Page) -> str:
+    """The error-injection configurations against the unperturbed baseline, for one page's cases."""
     prefix = render.prefix(scenario_root, destination)
     blocks = []
+    # The measured tune figures do not depend on the page; one page shows them.
     top = [
         render.figure(name, alt, caption, prefix)
         for name, alt, caption in TOP_SCENARIO_FIGURES
@@ -201,19 +228,23 @@ def render_scenario_page(campaigns, scenario_root: Path, modes,
 
     tabs = {}
     for folder, case, word in LOCO_OPTICS_FITS:
+        if case not in page.cases:
+            continue
         found = [
             render.figure(f"{folder}/{stem}.png", alt, caption, prefix)
             for stem, alt, caption in PERTURBATION_FIGURES
             if (scenario_root / folder / f"{stem}.png").exists()
         ]
         if found:
-            tabs[f"Fitted with {word}"] = "\n\n".join(found)
+            tabs[f"Fitted with {word}"] = (
+                perturbation_intro(case, word) + "\n\n" + "\n\n".join(found)
+            )
     if tabs:
         blocks += [render.heading("Effect of the perturbations"), render.tabbed(tabs)]
 
     knob_tabs = {}
     for mode in modes:
-        for case in DELTA_PAGE.cases:
+        for case in page.cases:
             word = parse_case(case).families_phrase
             directory = scenario_root / "scenario-comparison" / mode.slug / case
             found = [
@@ -242,7 +273,7 @@ def render_scenario_page(campaigns, scenario_root: Path, modes,
         "measurement; the right is the same difference taken between the "
         "LOCO-fitted lattices."
     )
-    return render.page("Scenario comparison", statement, blocks)
+    return render.page(f"Scenario comparison, {page.title.lower()}", statement, blocks)
 
 
 #: The vocabulary the pages use, defined once.
@@ -256,11 +287,9 @@ GLOSSARY = (
      "subtracted from the other three."),
     ("case", "One fitted option within a page: which knob families the fit was "
      "allowed to move. The quadrupoles are always lumped to 32 knobs by cell."),
-    ("orbit-matching mode", "What the fit was scored against. *Delta orbits* "
-     "subtract a reference orbit from both planes, so a constant kick is "
-     "invisible and quadrupole offsets are not fitted. *Absolute orbits* keep "
-     "the machine's own closed orbit in both planes, so bends and offsets are "
-     "constrained and free."),
+    ("delta orbit", "What the fit is scored against: a reference orbit is subtracted "
+     "from both planes, so a constant kick is invisible and bends and quadrupole "
+     "offsets are not fitted."),
     ("lumping", "*Lumped to 32 knobs by cell* ties the two QFO of a cell and "
      "leaves the QDE free."),
     ("gains", "A multiplicative error on a BPM reading (per BPM and plane) or on "

@@ -3,7 +3,7 @@ from pathlib import Path
 
 import psb_md
 import pytest
-from adelmo.machine.accelerators.psb import PSB
+from accelmo.machine.accelerators.psb import PSB
 from psb_md.defaults import DPP_PER_MM
 from psb_md.tune_measurements import load_orbit_tune_table
 

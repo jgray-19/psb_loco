@@ -33,8 +33,8 @@ Statements only. What was measured, what was modelled, what was fitted. The conv
 **case**
 : One fitted option within a page: which knob families the fit was allowed to move. The quadrupoles are always lumped to 32 knobs by cell.
 
-**orbit-matching mode**
-: What the fit was scored against. *Delta orbits* subtract a reference orbit from both planes, so a constant kick is invisible and quadrupole offsets are not fitted. *Absolute orbits* keep the machine's own closed orbit in both planes, so bends and offsets are constrained and free.
+**delta orbit**
+: What the fit is scored against: a reference orbit is subtracted from both planes, so a constant kick is invisible and bends and quadrupole offsets are not fitted.
 
 **lumping**
 : *Lumped to 32 knobs by cell* ties the two QFO of a cell and leaves the QDE free.

@@ -49,10 +49,6 @@ KNOB_TABLE = SectionSpec("Fitted knobs, per family", (), table="knob_table")
 KNOBS = SectionSpec("Fitted knobs", (
     _figure("dk1l_by_s", "gradient error per magnet against s",
             "Fitted gradient error per magnet, one panel per case."),
-    _figure("dk1l_by_s_1", "gradient error per magnet against s, first cases",
-            "Fitted gradient error per magnet, one panel per case (continued below)."),
-    _figure("dk1l_by_s_2", "gradient error per magnet against s, remaining cases",
-            "Fitted gradient error per magnet, one panel per case."),
     _figure("dk1l_significance", "gradient error over its own error bar",
             "The same gradients as |value| / sigma, log scale."),
     _figure("dk0l_by_s", "bend error per magnet against s",
@@ -74,13 +70,14 @@ KNOBS = SectionSpec("Fitted knobs", (
 ))
 
 GAINS = SectionSpec("Gains", (
-    _figure("gains", "fitted corrector and BPM gains",
-            "Fitted corrector kick gain per corrector, and BPM gain per BPM and plane, "
-            "where gains were free. Only differences between correctors of one plane "
-            "are determined. A plane's overall scale is shared between its BPM gains and "
-            "corrector gains, so read the product (1 + b)(1 + g), not the two separately: "
-            "with off-momentum data the vertical BPM gains move far from zero while the "
-            "vertical corrector gains move the opposite way."),
+    _figure("gains", "fitted BPM and corrector gains",
+            "Fitted gain per corrector (delta cases, mean DVT gain held at 0) and per BPM and plane, "
+            "where gains were free. "
+            "Circles and squares: horizontal and vertical BPM gain; one colour per case, "
+            "as in the key above; error bars are 1 sigma. The rolls are always free in a gains case, "
+            "otherwise the vertical BPM gains absorb the vertical dispersion."),
+    _figure("bpm_rolls", "fitted BPM roll against s",
+            "Fitted roll per BPM, where BPM rolls were free; error bars are 1 sigma."),
 ))
 
 LATTICE = SectionSpec("Fitted lattice, against the tune-matched model", (

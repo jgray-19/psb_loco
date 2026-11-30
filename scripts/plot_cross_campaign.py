@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pandas as pd
 
 from loco_common.campaign import INVERTED_PAGE_CAMPAIGNS, NORMAL_PAGE_CAMPAIGNS
-from loco_common.case_names import DELTA_PAGE
+from loco_common.case_names import SCENARIO_PAGE
 from loco_common.fit_mode import fit_mode_by_slug
 from scripts.analyse_cross_campaign import OUTPUT_ROOT
 from scripts.report_cases import (
@@ -72,7 +72,7 @@ def plot_direction(direction: str, page_campaigns: tuple, analysis_root: Path, o
 
     baseline, *scenarios = page_campaigns
     for mode in (fit_mode_by_slug("multi"),):
-        for case_slug in DELTA_PAGE.cases:
+        for case_slug in SCENARIO_PAGE.cases:
             path = root / "scenario_knobs" / mode.slug / f"{case_slug}.parquet"
             if not path.exists():
                 continue

@@ -4,7 +4,7 @@ Quadrupole rolls are a knob family: `<element>.tilt`, switched on with `--misali
 
 ## Why
 
-A delta orbit cannot see a quadrupole offset (a constant kick) but does see a roll: its skew kick goes as the beam position at the magnet, which the correctors change. In the absolute orbit, rolls feed vertical dispersion, which the other families cannot supply.
+A delta orbit cannot see a quadrupole offset (a constant kick) but does see a roll: its skew kick goes as the beam position at the magnet, which the correctors change.
 
 ## Convention
 

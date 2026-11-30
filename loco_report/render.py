@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from loco_common.case_names import parse_case
+
 
 def figure(path: str, alt: str, caption: str, prefix: str) -> str:
     """A figure block. Alt text identifies; the caption labels. Never the same."""
@@ -98,3 +100,45 @@ def knob_table(results, page) -> str:
          "median $\\lvert v\\rvert/\\sigma$", "above 1"],
         rows,
     )
+
+
+def fit_quality_row(summary: dict) -> list[str] | None:
+    """chi-square (data plus priors), what it summed over and how the fit stopped; None without a record."""
+    diagnostics = summary.get("diagnostics") or {}
+    loss, n_data, n_parameters = (
+        diagnostics.get("best_loss"), summary.get("n_data"), summary.get("n_parameters")
+    )
+    if loss is None or not n_data:
+        return None
+    return [
+        f"{loss:.4g}", f"{n_data}", f"{n_parameters}", f"{loss / n_data:.4g}",
+        f"{loss / (n_data - n_parameters):.4g}", f"{diagnostics.get('iterations')}",
+        str(diagnostics.get("reason")),
+    ]
+
+
+def legend_key(page) -> str:
+    """What every colour and line style on the page's figures means, once, before the figures."""
+    from loco_report.style import OVERLAY_COLOURS, QDE_COLOUR, QFO_COLOUR, OTHER_COLOUR
+
+    def swatch(colour: str) -> str:
+        return f'<span style="color:{colour}">■</span>'
+
+    cases = [
+        [swatch(OVERLAY_COLOURS[i % len(OVERLAY_COLOURS)]) + " case colour",
+         f"{page.label(slug)} ({parse_case(slug).sentence}); the same colour in every figure on this page"]
+        for i, slug in enumerate(page.cases)
+    ]
+    kinds = [
+        ["dotted grey line", "the machine-knob model before any fit, as sent to the fit (not drawn, and noted on the panel as *off scale*, when it dwarfs the fitted curves)"],
+        ["dashed dark grey line", "the lattice matched to the measured tunes, the reference the optics figures are drawn against"],
+        ["black points with bars", "measured, with their error"],
+        ["grey vertical dashes", "the BPMs: where the ring is actually read"],
+        ["grey band", "the statistical error of the measured residual"],
+        [f'{swatch(QFO_COLOUR)} {swatch(QDE_COLOUR)} {swatch(OTHER_COLOUR)} bars', "in the per-magnet knob figures only: QFO, QDE and bend, not the case (the panel title names the case)"],
+        ["circle / square", "in the gains figure: horizontal / vertical BPM gain"],
+    ]
+    return "\n\n".join([
+        heading("How to read the figures"),
+        table(["mark", "meaning"], cases + kinds),
+    ])

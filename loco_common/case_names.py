@@ -17,18 +17,7 @@ FAMILY_WORD = {
     "k0s": "skew dipole errors",
     "k1s": "skew gradient errors",
     "g": "BPM and corrector gains",
-}
-
-#: Orbit-matching mode in words: ``none`` subtracts a reference orbit, ``xy`` keeps the closed orbit.
-PLANES_PHRASE = {
-    "none": "both planes as delta orbits",
-    "xy": "both planes absolute",
-}
-
-#: Short form for figure titles.
-PLANES_SHORT = {
-    "none": "delta orbit",
-    "xy": "absolute orbit",
+    "r": "BPM rolls",
 }
 
 #: Parametrisation: ``bpm-family`` ties the quadrupoles by cell and QFO/QDE family (48 quadrupoles, 16 cells).
@@ -70,13 +59,10 @@ class Case:
         return LUMP_PHRASE.get(self.lump, self.lump)
 
     @property
-    def planes_phrase(self) -> str:
-        return PLANES_PHRASE.get(self.planes, self.planes)
-
-    @property
     def heading(self) -> str:
         """The section heading: ``Gradients and rolls, one knob per magnet``."""
-        return f"{self.families_phrase}, {self.lump_phrase}".capitalize()
+        text = f"{self.families_phrase}, {self.lump_phrase}"
+        return text[0].upper() + text[1:]
 
     @property
     def short(self) -> str:
@@ -85,15 +71,12 @@ class Case:
 
     @property
     def sentence(self) -> str:
-        """The full description, including the orbit-matching mode."""
-        return (
-            f"{self.families_phrase} free, {self.lump_phrase}, "
-            f"fitted with {self.planes_phrase}"
-        )
+        """The full description."""
+        return f"{self.families_phrase} free, {self.lump_phrase}, fitted with delta orbits"
 
 
 def parse_case(slug: str) -> Case:
-    """``xy__k1+b+dy__bpm-family`` -> the :class:`Case`; a non-three-part slug (start model) gets empty fields."""
+    """``none__k1+t__bpm-family`` -> the :class:`Case`; a non-three-part slug (start model) gets empty fields."""
     parts = slug.split("__")
     if len(parts) != 3:
         return Case(slug=slug, planes="", families="", lump="")
@@ -131,7 +114,6 @@ class Page:
     """One report page: the options it compares, and how they are named."""
 
     slug: str
-    planes: str
     title: str
     lede: str
     cases: tuple[str, ...]
@@ -140,65 +122,67 @@ class Page:
     def case_objects(self) -> list[Case]:
         return [parse_case(slug) for slug in self.cases]
 
-    @property
-    def mixed_planes(self) -> bool:
-        """Whether the page's options were fitted with different orbit modes (then labels name the mode)."""
-        return len({case.planes for case in self.case_objects if case.planes}) > 1
-
     def label(self, slug: str) -> str:
         """What this page calls one of its options, in a heading or on an axis."""
         case = parse_case(slug)
         if not case.families:
             return display_name(slug)
-        if not self.mixed_planes:
-            return case.heading
-        return f"{case.heading}, {PLANES_SHORT.get(case.planes, case.planes)}s"
+        return case.heading
 
 
-def _cases(planes: str, families: tuple[str, ...]) -> tuple[str, ...]:
-    """The cases of a page, all lumped ``bpm-family``."""
-    return tuple(f"{planes}__{family}__bpm-family" for family in families)
+#: Fitted options, in page order. Delta orbits only: a reference orbit is subtracted from both planes.
+DELTA_FAMILIES = ("k1", "k1+t", "k1+t+g", "k1+t+g+r")
 
-
-#: Delta-orbit page: a constant kick cancels, so no bends or ``dy``; rolls do not cancel.
-DELTA_PAGE = Page(
-    slug="delta",
-    planes="none",
-    title="Delta orbits",
-    lede=(
-        "A reference orbit is subtracted from both planes, so this is a pure "
-        "response measurement. Its defining property is what it cannot see: a "
-        "constant kick. A quadrupole offset is exactly that, so it cancels out "
-        "of a delta orbit to linear order and is not fitted here. A roll does "
-        "not cancel -- its skew kick goes as the beam position at the magnet, "
-        "which is what the correctors change -- so the rolls are fitted "
-        "alongside the gradients. The gains case also frees a gain per BPM and "
-        "plane and per corrector kick; only differences between correctors of "
-        "one plane are determined, and the gains absorb whatever the model "
-        "dispersion gets wrong."
+#: What each option frees beyond the one before it, and why it is there.
+LEDES = {
+    "k1": (
+        "A reference orbit is subtracted from both planes, so this is a pure response measurement. "
+        "A constant kick cancels, so bends and quadrupole offsets are not fitted. "
+        "Only the quadrupole gradients are free."
     ),
-    cases=_cases("none", ("k1", "k1+t", "k1+g")),
+    "k1+t": (
+        "A reference orbit is subtracted from both planes. A quadrupole roll does not cancel: "
+        "its skew kick goes as the beam position at the magnet, which the correctors change. "
+        "Gradients and rolls are free."
+    ),
+    "k1+t+g": (
+        "Gradients and rolls as in the previous option, plus a gain per BPM and plane and per corrector. "
+        "The rolls are always free here: without them the vertical BPM gains absorb the vertical "
+        "dispersion error. The mean DVT gain is held at zero, so the vertical BPM gains carry the "
+        "common scale."
+    ),
+    "k1+t+g+r": (
+        "The previous option plus one roll per BPM, which mixes the horizontal and vertical "
+        "readings of that BPM. The BPM roll is fitted only together with the gains."
+    ),
+}
+
+
+def page_slug(families: str) -> str:
+    return families.replace("+", "-")
+
+
+def _page(families: str) -> Page:
+    case = f"none__{families}__bpm-family"
+    return Page(
+        slug=page_slug(families),
+        title=parse_case(case).heading,
+        lede=LEDES[families],
+        cases=(case,),
+    )
+
+
+#: One page per fitted option, in nav order.
+PAGES = tuple(_page(families) for families in DELTA_FAMILIES)
+
+#: Every fitted option together, for the scenario comparison.
+SCENARIO_PAGE = Page(
+    slug="scenarios",
+    title="Scenario comparison",
+    lede="",
+    cases=tuple(case for page in PAGES for case in page.cases),
 )
 
-#: Absolute-orbit page: bends and offsets are constrained by the static orbit and must be free.
-ABSOLUTE_PAGE = Page(
-    slug="absolute",
-    planes="xy",
-    title="Absolute orbits",
-    lede=(
-        "Both planes keep the machine's own closed orbit rather than a "
-        "difference, so the untrimmed orbit is itself a constraint. That is the "
-        "only measurement a dipole error or a quadrupole offset can be fitted "
-        "against, so bends and offsets are free in every case here -- freezing "
-        "either leaves the gradients absorbing an orbit they did not make. It "
-        "is also the mode with the most parameters for the least data, which is "
-        "what the error bars in each section are for."
-    ),
-    cases=_cases("xy", ("k1+b+dy", "k1+b+dy+t")),
-)
-
-#: The pages ``run_campaign_fits`` fits, in nav order.
-PAGES = (DELTA_PAGE, ABSOLUTE_PAGE)
 
 def every_page_case() -> list[str]:
     """Every POCO case any page shows, deduplicated, in page order."""
@@ -219,6 +203,8 @@ LOCO_OPTICS_MODE = "multi"
 LOCO_OPTICS_FITS = (
     ("gradients", "none__k1__bpm-family", "gradients only"),
     ("rolls", "none__k1+t__bpm-family", "gradients and rolls"),
+    ("gains", "none__k1+t+g__bpm-family", "gradients, rolls, BPM and corrector gains"),
+    ("bpm-rolls", "none__k1+t+g+r__bpm-family", "gradients, rolls, BPM and corrector gains and BPM rolls"),
 )
 
 #: Default fit.

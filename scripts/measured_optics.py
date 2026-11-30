@@ -39,7 +39,9 @@ import tfs
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from loco_common.campaign import Campaign, add_campaign_argument, campaign_by_slug
+from loco_common.case_names import LOCO_OPTICS_FITS, parse_case
 from loco_common.chromaticity import chromaticity_from_dq_dpt
+from loco_common.fit_mode import fit_mode_by_slug
 from loco_common.measured_response import (
     average_orbit_frames,
     cached_scan,
@@ -50,6 +52,12 @@ from loco_common.momentum import estimate_pt_by_rf_offset
 from loco_common.optics_reproducibility import REPLICAS, apply_bootstrap_errors
 
 logger = logging.getLogger(__name__)
+
+#: Fits whose BPM gains can be divided out of the turn-by-turn data (a BPM roll mixes the planes, so it cannot).
+GAIN_CASES = tuple(
+    case for _, case, _ in LOCO_OPTICS_FITS
+    if "g" in parse_case(case).family_list and "r" not in parse_case(case).family_list
+)
 
 from psb_md.acd_config import (  # noqa: E402
     orbit_driven_tune_and_dpp,
@@ -78,7 +86,7 @@ DEFAULT_WINDOW = 7500
 
 def build_accelerator(sequence_file: Path):
     """The MAD-NG accelerator ``read_chroma_summary`` needs for its ``dp2pt``/``beta``."""
-    from adelmo.machine.accelerators.psb import PSB as OptimiserPSB
+    from accelmo.machine.accelerators.psb import PSB as OptimiserPSB
 
     return OptimiserPSB(ring=3, sequence_file=str(sequence_file), kinetic_energy=0.16)
 
@@ -461,6 +469,53 @@ def analyse_folder(
     }
 
 
+def gain_corrected_optics(campaign: Campaign, case: str, args: argparse.Namespace) -> Path:
+    """Rerun harpy and omc3 on the reference folder with *case*'s fitted BPM gains divided out of the turn-by-turn data.
+
+    Writes ``driven_<case>/``, ``free_<case>/`` and ``measured_<case>.parquet`` beside the ungained products.
+    """
+    from psb_md.hio_analysis import (  # noqa: PLC0415
+        run_acd_phase_analysis,
+        run_driven_compensated_optics_from_lin_files,
+    )
+
+    summary = json.loads((campaign.optics_dir / "summary.json").read_text())
+    name = summary["reference_folder"]
+    drive = summary["folders"][name]["drive"]
+    measured_drive = (drive["measured_qxd"], drive["measured_qyd"])
+    root = campaign.optics_dir / name
+    model_dir, driven_dir, free_dir = root / "omc3_model", root / f"driven_{case}", root / f"free_{case}"
+    table = pd.read_csv(fit_mode_by_slug("multi").results_root(campaign) / case / "gains.csv")
+    gains = {
+        row.parameter: float(row.value)
+        for row in table.itertuples() if row.parameter.startswith("bpmgain.")
+    }
+    orbit = folder_to_orbit_map()[name]
+    natural = orbit_natural_tunes(orbit, campaign.machine_config)
+    folder = campaign.acd_dirs[name]
+    if args.force or not (free_dir / "beta_phase_x.tfs").exists():
+        files = sorted(folder.glob("*.sdds"))[: args.limit or None]
+        run_acd_phase_analysis(
+            files, model_dir, driven_dir,
+            machine_config=campaign.machine_config, orbit=orbit,
+            nat_tunes=natural, drv_tunes=measured_drive,
+            start_turn=args.start_turn, window=args.window,
+            preprocessing=preprocessing_for(args), bpm_gains=gains,
+        )
+        run_driven_compensated_optics_from_lin_files(
+            driven_dir / "lin_files", model_dir, free_dir, compensation="equation"
+        )
+    measured = measured_optics_frame(free_dir)
+    if args.bootstrap_replicas:
+        measured = apply_bootstrap_errors(
+            measured, root, measured_optics_frame,
+            replicas=args.bootstrap_replicas, driven=f"driven_{case}",
+        )
+    output = campaign.optics_dir / f"measured_{case}.parquet"
+    measured.to_parquet(output)
+    return output
+
+
 def beat_statistics(measured: pd.Series, model: pd.Series) -> dict[str, float]:
     """``beta/beta_model - 1`` as rms and peak, over the BPMs both frames carry."""
     common = measured.index.intersection(model.index)
@@ -743,11 +798,21 @@ def main() -> None:
         "--bootstrap-replicas", type=int, default=REPLICAS,
         help="Kick resamples behind the measured optics error bars; 0 keeps omc3's own.",
     )
+    parser.add_argument(
+        "--gain-fit", nargs="+", choices=GAIN_CASES, default=None,
+        help="Instead of the usual analysis, rerun harpy and omc3 on the reference folder with "
+             "these fits' BPM gains divided out of the turn-by-turn data.",
+    )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
     for slug in args.campaign:
-        analyse_campaign(campaign_by_slug(slug), args)
+        campaign = campaign_by_slug(slug)
+        if args.gain_fit:
+            for case in args.gain_fit:
+                gain_corrected_optics(campaign, case, args)
+        else:
+            analyse_campaign(campaign, args)
 
 
 if __name__ == "__main__":

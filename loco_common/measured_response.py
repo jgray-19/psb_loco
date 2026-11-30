@@ -5,7 +5,7 @@
 each setting was written; this module joins it to the BPM acquisitions of a campaign
 (:mod:`loco_common.campaign`) and produces:
 
-* :func:`measured_orbits` -- the closed orbit change at each scan point (POCO's target);
+* :func:`measured_orbits` -- the closed orbit at each scan point, as a change from the reference or absolute;
 * :func:`measured_response` -- the per-BPM slope ``d(orbit)/d(k)``.
 
 Both use one reference for the whole scan, :func:`global_reference_orbit` (untrimmed, nominal RF):
@@ -287,25 +287,10 @@ def global_reference_orbit(
     return average_orbit_frames(frames, intershot)
 
 
-def subtract_reference(
-    frame: pd.DataFrame,
-    reference: pd.DataFrame,
-    absolute_planes: Sequence[str] = (),
-) -> pd.DataFrame:
-    """``frame - reference`` per plane, errors added in quadrature.
-
-    A plane in *absolute_planes* passes through untouched (no reference, no added error), so its
-    target is the absolute closed orbit; the model side must match via ``ClosedOrbitSeries.absolute_planes``.
-    """
-    unknown = set(absolute_planes) - set(PLANE_COLUMNS)
-    if unknown:
-        raise ValueError(f"Unknown plane(s) {sorted(unknown)}; expected x and/or y")
+def subtract_reference(frame: pd.DataFrame, reference: pd.DataFrame) -> pd.DataFrame:
+    """``frame - reference`` per plane, errors added in quadrature."""
     delta = pd.DataFrame(index=frame.index)
-    for plane, (value, error) in PLANE_COLUMNS.items():
-        if plane in absolute_planes:
-            delta[value] = frame[value]
-            delta[error] = frame[error]
-            continue
+    for value, error in PLANE_COLUMNS.values():
         delta[value] = frame[value] - reference.loc[frame.index, value]
         delta[error] = np.hypot(frame[error], reference.loc[frame.index, error])
     return delta
@@ -318,7 +303,6 @@ def measured_orbits(
     orbit_by_path: dict | None = None,
     reference: pd.DataFrame | None = None,
     delta: bool = True,
-    absolute_planes: Sequence[str] = (),
     intershot: pd.DataFrame | None = None,
     campaign: Campaign | None = None,
 ) -> dict[tuple[str, float], pd.DataFrame]:
@@ -326,12 +310,10 @@ def measured_orbits(
 
     Pass a campaign or its ``(points, orbit_by_path)``. Repeat acquisitions of one key are averaged first.
 
-    With *delta* (default; POCO's target) the global reference is subtracted from every
-    acquisition. At ``rf_offset = 0`` the ``offset_k = 0`` points are then zero and dropped; at other
+    With *delta* (default) the global reference is subtracted from every acquisition. At
+    ``rf_offset = 0`` the ``offset_k = 0`` points are then zero and dropped; at other
     RF settings they are that momentum's dispersion orbit, kept under ``(corrector, 0.0)``.
-
-    *absolute_planes* exempts a plane from the subtraction; the ``rf_offset = 0, offset_k = 0``
-    acquisitions then carry the static closed orbit and are kept.
+    POCO fits take ``delta=False`` and difference against the reference inside the fitter.
 
     Every error includes *intershot* noise (default :func:`pooled_intershot_noise`; pass it to compute it once).
     """
@@ -353,8 +335,8 @@ def measured_orbits(
         frame = average_orbit_frames(frames, intershot)
         if not delta:
             orbits[(corrector, offset)] = frame
-        elif offset != 0.0 or rf_offset != 0.0 or absolute_planes:
-            orbits[(corrector, offset)] = subtract_reference(frame, reference, absolute_planes)
+        elif offset != 0.0 or rf_offset != 0.0:
+            orbits[(corrector, offset)] = subtract_reference(frame, reference)
     return orbits
 
 

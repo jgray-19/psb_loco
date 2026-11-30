@@ -89,16 +89,16 @@ def build_model(
 
 
 def _interface(model: LocoModel):
-    from adelmo.machine.accelerators.psb import PSB as OptimiserPSB
-    from adelmo.machine.mad.optimising_mad_interface import GenericMadInterface
-    from adelmo.machine.mad.machine_state import merge_machine_states
+    from accelmo.machine.accelerators.psb import PSB as OptimiserPSB
+    from accelmo.backend.madng.interface import MadInterface
+    from accelmo.machine.machine_state import merge_machine_states
 
     accelerator = OptimiserPSB(
         ring=model.ring,
         sequence_file=model.sequence_file,
         kinetic_energy=model.kinetic_energy,
     )
-    return GenericMadInterface(
+    return MadInterface(
         accelerator=accelerator,
         machine_state=merge_machine_states(model.corrector_knobs, model.tune_knobs),
     )

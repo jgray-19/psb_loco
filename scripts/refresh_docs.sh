@@ -66,8 +66,7 @@ rm -rf "docs/assets/figures/scenarios/${DIRECTION}" "results/cross_campaign/${DI
 # Stage 1: measured optics, first, one independent process per campaign -- each
 # writes only under results/optics/<campaign>/, so these can run at once. Every
 # RF folder gets the full cleaned harpy/omc3 chain (--optics-folders all, about
-# an hour per folder), because stage 2b's phase constraint reads the optics at
-# every offset. This is also where each campaign's scan cache
+# an hour per folder). This is also where each campaign's scan cache
 # (data/<campaign>_scan_*.parquet) is rebuilt, before any later stage reads it
 # concurrently.
 pids=""
@@ -78,8 +77,7 @@ done
 wait_all measured_optics
 
 # Stage 2: the fit pipeline, one chain per campaign, every campaign at once.
-# Only the multi-momentum fits are reported; run_campaign_fits fits the
-# single-momentum warm start of each absolute case itself.
+# Only the multi-momentum fits are reported.
 # predict_loco writes scoreboard.shard1of1.csv and only --merge turns that into
 # the scoreboard.csv that loco_report's scores figure reads, so the merge is
 # part of the chain, not optional.
@@ -96,29 +94,6 @@ for mode in multi; do
     done
     wait_all "run_campaign_fits/predict_loco/case_optics (${mode})"
 done
-
-# Stage 2b: the phase-advance-constrained multi-momentum case matrix
-# (docs/studies/phase-advance-constraint.md, implementation in
-# phase_advance_constraint/): every multi-momentum case, with one extra
-# plain-twiss, no-corrector series per RF offset whose residual is only
-# BPM-to-BPM phase advance, added alongside the existing orbit-only
-# corrector-trim settings. The phase is stage 1's cleaned optics under
-# results/optics/<campaign>/<folder>/free; the closed orbits are the LOCO scan.
-# Only the two baseline campaigns run here. Writes to
-# results/matrix_<campaign>_multi_phase/, alongside (not over) the non-phase
-# multi results.
-pids=""
-for campaign in $CAMPAIGNS; do
-    case "$campaign" in
-        p17_p23_final|p23_p13_final)
-            rm -rf "results/matrix_${campaign}_multi_phase"
-            run "run_campaign_fits_${campaign}_multi_phase" "$PYTHON" scripts/run_campaign_fits.py \
-                --campaign "$campaign" --momentum-mode multi --phase-constraint &
-            pids="$pids $!"
-            ;;
-    esac
-done
-[ -n "$pids" ] && wait_all run_campaign_fits_multi_phase
 
 # Stage 3: combine this direction's cross-campaign comparison once (analysis),
 # then draw it once (plotting). --direction keeps the run off the other

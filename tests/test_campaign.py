@@ -93,11 +93,18 @@ def test_page_case_commands_match_the_matrix_script():
     """The page cases map to the flags ``run_loco_matrix.sh`` would use."""
     from scripts.run_campaign_fits import command
 
-    argv = command("xy__k1+b+dy+t__bpm-family", "p23_p13_final", "seq", Path("out"))
-    assert "--absolute-planes" in argv and argv[argv.index("--absolute-planes") + 1 : ][:2] == ["x", "y"]
-    assert _values_after(argv, "--errors") == ["quad:k1", "bend:k0"]
-    assert _values_after(argv, "--misalign") == ["quad:dy", "quad:tilt"]
+    argv = command("none__k1+t__bpm-family", "p23_p13_final", "seq", Path("out"))
+    assert _values_after(argv, "--errors") == ["quad:k1"]
+    assert _values_after(argv, "--misalign") == ["quad:tilt"]
     assert "--group-quadrupoles-by-cell" in argv
+    assert "--fit-gains" not in argv and "--fit-bpm-roll" not in argv
+
+    gains = command("none__k1+t+g__bpm-family", "p23_p13_final", "seq", Path("out"))
+    assert "--fit-gains" in gains and "--fit-bpm-roll" not in gains
+
+    rolls = command("none__k1+t+g+r__bpm-family", "p23_p13_final", "seq", Path("out"))
+    assert "--fit-gains" in rolls and "--fit-bpm-roll" in rolls
+    assert _values_after(rolls, "--misalign") == ["quad:tilt"]
 
     frozen = command("none__t__none", "p17_p23_final", "seq", Path("out"))
     assert _values_after(frozen, "--errors") == ["none"]
@@ -121,21 +128,11 @@ def test_multi_momentum_command_uses_the_campaigns_rf_offsets_and_batches():
     from scripts.run_campaign_fits import command
 
     expected = fit_mode_by_slug("multi").rf_offsets_for(P23_P13_FINAL)
-    argv = command("xy__k1+b+dy+t__bpm-family", "p23_p13_final", "seq", Path("out"), "multi")
+    argv = command("none__k1+t__bpm-family", "p23_p13_final", "seq", Path("out"), "multi")
     assert expected == (-2.0, 0.0, 2.0)
     assert _offsets_in(argv) == [f"{value:g}" for value in expected]
     assert "--batch-momenta" in argv
-    # Warm-started from the nominal-momentum fit: PREVIOUS_MODE sends the multi mode back to SINGLE.
-    assert argv[argv.index("--initial-knobs") + 1].endswith(
-        "results/matrix_p23_p13_final/xy__k1+b+dy+t__bpm-family/knobs.csv"
-    )
-
-
-def test_multi_warm_starts_from_the_nominal_momentum_fit():
-    from loco_common.fit_mode import MULTI, SINGLE
-    from scripts.run_campaign_fits import PREVIOUS_MODE
-
-    assert PREVIOUS_MODE[MULTI.slug] is SINGLE
+    assert "--initial-knobs" not in argv
 
 
 def test_single_momentum_command_keeps_the_nominal_only_default():

@@ -225,9 +225,10 @@ def test_delta_orbit_errors_add_in_quadrature(fake_scan):
     np.testing.assert_allclose(frame["ERRX"].to_numpy(), expected, rtol=1e-9)
 
 
-# --------------------------------------------------------- absolute planes
+# ------------------------------------------------------ reference subtraction
 
 BASELINE = 5e-3
+
 
 def _frame(values_x, values_y, error=1e-6) -> pd.DataFrame:
     index = pd.Index([f"BPM{i}" for i in range(len(values_x))], name="NAME")
@@ -242,63 +243,21 @@ def _frame(values_x, values_y, error=1e-6) -> pd.DataFrame:
     )
 
 
-def test_an_absolute_plane_keeps_its_orbit_and_the_other_does_not():
-    frame = _frame([1.0, 2.0], [3.0, 4.0])
-    reference = _frame([0.5, 0.5], [1.0, 1.0])
-
-    delta = subtract_reference(frame, reference, absolute_planes=("y",))
-
-    np.testing.assert_allclose(delta["X"], [0.5, 1.5])
-    np.testing.assert_allclose(delta["Y"], [3.0, 4.0])
-
-
-def test_an_absolute_plane_does_not_inherit_the_references_error():
-    """There is no reference on that side, so there is no error to add."""
+def test_subtracting_a_reference_differences_both_planes_and_adds_errors_in_quadrature():
     frame = _frame([1.0, 2.0], [3.0, 4.0], error=3e-6)
     reference = _frame([0.5, 0.5], [1.0, 1.0], error=4e-6)
 
-    delta = subtract_reference(frame, reference, absolute_planes=("y",))
+    delta = subtract_reference(frame, reference)
 
-    np.testing.assert_allclose(delta["ERRX"], 5e-6)  # hypot(3, 4) micron
-    np.testing.assert_allclose(delta["ERRY"], 3e-6)
-
-
-def test_no_absolute_planes_is_the_untouched_default():
-    frame, reference = _frame([1.0, 2.0], [3.0, 4.0]), _frame([0.5, 0.5], [1.0, 1.0])
-    pd.testing.assert_frame_equal(
-        subtract_reference(frame, reference), subtract_reference(frame, reference, ())
-    )
+    np.testing.assert_allclose(delta["X"], [0.5, 1.5])
+    np.testing.assert_allclose(delta["Y"], [2.0, 3.0])
+    np.testing.assert_allclose(delta[["ERRX", "ERRY"]], 5e-6)  # hypot(3, 4) micron
 
 
-def test_an_unknown_plane_is_rejected():
-    frame = _frame([1.0], [1.0])
-    with pytest.raises(ValueError, match="Unknown plane"):
-        subtract_reference(frame, frame, absolute_planes=("z",))
-
-
-def test_the_untrimmed_acquisitions_survive_only_in_absolute_mode(fake_scan):
-    """They are zero by construction only in a plane that was subtracted."""
+def test_the_untrimmed_acquisitions_survive_only_as_absolute_orbits(fake_scan):
+    """They are zero by construction once the reference is subtracted."""
     points, orbits = fake_scan({CORRECTOR: SLOPES}, baseline=BASELINE)
 
-    assert (CORRECTOR, 0.0) not in measured_orbits(
-        0.0, points=points, orbit_by_path=orbits
-    )
-    absolute = measured_orbits(
-        0.0, points=points, orbit_by_path=orbits, absolute_planes=("y",)
-    )
-    assert (CORRECTOR, 0.0) in absolute
-    # The untrimmed vertical orbit is the static orbit itself, not zero.
-    np.testing.assert_allclose(absolute[(CORRECTOR, 0.0)]["Y"], BASELINE)
-    np.testing.assert_allclose(absolute[(CORRECTOR, 0.0)]["X"], 0.0, atol=1e-12)
-
-
-def test_the_delta_plane_is_unchanged_by_the_other_planes_mode(fake_scan):
-    """The test that protects the default: x must not notice what y is doing."""
-    points, orbits = fake_scan({CORRECTOR: SLOPES}, baseline=BASELINE, noise=1e-6)
-    delta = measured_orbits(0.0, points=points, orbit_by_path=orbits)
-    mixed = measured_orbits(
-        0.0, points=points, orbit_by_path=orbits, absolute_planes=("y",)
-    )
-    for key, frame in delta.items():
-        for column in ("X", "ERRX"):
-            np.testing.assert_array_equal(mixed[key][column], frame[column])
+    assert (CORRECTOR, 0.0) not in measured_orbits(0.0, points=points, orbit_by_path=orbits)
+    absolute = measured_orbits(0.0, points=points, orbit_by_path=orbits, delta=False)
+    np.testing.assert_allclose(absolute[(CORRECTOR, 0.0)][["X", "Y"]], BASELINE)

@@ -41,7 +41,7 @@ def bpms(bpm_names) -> list[str]:
 @pytest.mark.parametrize("pt", KNOWN_PT)
 def test_pt_is_recovered_from_the_dispersive_orbit(psb_line, bpms, pt):
     model = _ng_twiss(psb_line, bpms)
-    frame = frame_from_orbit(_orbit(model), model)
+    frame = frame_from_orbit(_orbit(model))
 
     estimate = estimate_pt(_orbit(_ng_twiss(psb_line, bpms, pt=pt)), model, frame)
 
@@ -50,7 +50,7 @@ def test_pt_is_recovered_from_the_dispersive_orbit(psb_line, bpms, pt):
 
 def test_the_estimate_is_monotonic_in_momentum(psb_line, bpms):
     model = _ng_twiss(psb_line, bpms)
-    frame = frame_from_orbit(_orbit(model), model)
+    frame = frame_from_orbit(_orbit(model))
 
     estimates = [
         estimate_pt(_orbit(_ng_twiss(psb_line, bpms, pt=pt)), model, frame)
@@ -64,7 +64,7 @@ def test_the_frame_is_the_measured_orbit_origin(psb_line, bpms):
     """The frame is the measured nominal-RF orbit itself, so that orbit has zero momentum offset."""
     model = _ng_twiss(psb_line, bpms)
     orbit = _orbit(model)
-    frame = frame_from_orbit(orbit, model)
+    frame = frame_from_orbit(orbit)
 
     assert list(frame.columns) == ["x", "y"]
     assert frame.index.name == "name"
@@ -73,14 +73,14 @@ def test_the_frame_is_the_measured_orbit_origin(psb_line, bpms):
 
 
 def _delta_settings(line, bpms, correctors, dk, pt):
-    """Measured delta orbits at one momentum, as POCO settings.
+    """Measured kicked orbits at one momentum, as POCO settings.
 
     The reference is the *global* one (``pt = 0``), as in ``loco_common.measured_response``, so each
-    delta carries this momentum's dispersion orbit.
+    difference carries this momentum's dispersion orbit.
     """
     from poco.settings import CorrectorSetting
 
-    nominal = _ng_twiss(line, bpms, pt=0.0)
+    reference = _measured(_ng_twiss(line, bpms, pt=0.0), bpms)
     settings = []
     for corrector in correctors:
         element = line[corrector.lower()]
@@ -92,10 +92,7 @@ def _delta_settings(line, bpms, correctors, dk, pt):
             kicked = _ng_twiss(line, bpms, pt=pt)
         finally:
             getattr(element, attribute)[0] = original
-        frame = pd.DataFrame(index=pd.Index(bpms, name="NAME"))
-        frame["X"] = kicked["x"] - nominal["x"]
-        frame["Y"] = kicked["y"] - nominal["y"]
-        frame["ERRX"] = frame["ERRY"] = 1e-7
+        frame = _measured(kicked, bpms)
         settings.append(
             CorrectorSetting(
                 corrector=corrector,
@@ -104,9 +101,18 @@ def _delta_settings(line, bpms, correctors, dk, pt):
                 orbit=frame,
                 dk=dk,
                 pt=pt,
+                reference=reference,
             )
         )
     return settings
+
+
+def _measured(twiss, bpms) -> pd.DataFrame:
+    frame = pd.DataFrame(index=pd.Index(bpms, name="NAME"))
+    frame["X"] = twiss["x"]
+    frame["Y"] = twiss["y"]
+    frame["ERRX"] = frame["ERRY"] = 1e-7
+    return frame
 
 
 def _distance_to_truth(knobs: dict[str, float], truth_errors, psb_line) -> float:

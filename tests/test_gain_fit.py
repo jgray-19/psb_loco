@@ -18,15 +18,15 @@ STEPS = (5e-4, -5e-4)
 GAINS = {"BR3.DHZ8L1": -0.2}
 
 
-def _delta_orbits(sequence_file) -> list[CorrectorSetting]:
-    """Orbit changes of the bare model with every kick scaled by ``1 + gain``, as the scan would report them."""
+def _kicked_orbits(sequence_file) -> list[CorrectorSetting]:
+    """Orbits of the bare model with every kick scaled by ``1 + gain``, as the scan would report them."""
     from tests.madng_helpers import closed_orbit, open_interface, set_knob
 
     interface = open_interface(sequence_file)
     try:
         for corrector in CORRECTORS:
             set_knob(interface, lsa_to_knob(corrector), 0.0)
-        nominal = closed_orbit(interface)
+        nominal = closed_orbit(interface).assign(ERRX=1e-7, ERRY=1e-7)
         settings = []
         for corrector in CORRECTORS:
             knob = lsa_to_knob(corrector)
@@ -34,8 +34,8 @@ def _delta_orbits(sequence_file) -> list[CorrectorSetting]:
                 set_knob(interface, knob, dk * (1.0 + GAINS.get(corrector, 0.0)))
                 kicked = closed_orbit(interface)
                 set_knob(interface, knob, 0.0)
-                frame = (kicked - nominal).assign(ERRX=1e-7, ERRY=1e-7)
-                settings.append(CorrectorSetting(corrector, knob, dk, frame, dk=dk))
+                frame = kicked.assign(ERRX=1e-7, ERRY=1e-7)
+                settings.append(CorrectorSetting(corrector, knob, dk, frame, dk=dk, reference=nominal))
         return settings
     finally:
         interface.mad.close()
@@ -49,8 +49,10 @@ def test_a_corrector_gain_error_is_fitted_not_absorbed_by_the_quadrupoles(sequen
     )
 
     result, history = run(
-        _delta_orbits(sequence_file),
+        _kicked_orbits(sequence_file),
         model,
+        errors={"quad": {"k1"}},
+        misalignments={"quad": {"tilt"}},
         fit_gains=True,
         sigma_corrector=0.5,
         max_iterations=40,

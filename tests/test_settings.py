@@ -38,12 +38,9 @@ def _model() -> LocoModel:
 # ------------------------------------------------------------ standing state
 
 
-def test_a_delta_fit_stands_on_zero_correctors_and_an_absolute_one_on_the_machines():
-    """A subtracted plane cannot see the correctors (1e-3 relative); an absolute one is largely their kicks."""
-    model = _model()
-
-    assert standing_state(model) == {"kbrqf": 0.73, KNOB: 0.0, "kbr3dvt2l4": 0.0}
-    assert standing_state(model, ("y",)) == {"kbrqf": 0.73, KNOB: 1e-3, "kbr3dvt2l4": -2e-3}
+def test_a_delta_fit_stands_on_zero_correctors():
+    """A subtracted plane cannot see the correctors (1e-3 relative)."""
+    assert standing_state(_model()) == {"kbrqf": 0.73, KNOB: 0.0, "kbr3dvt2l4": 0.0}
 
 
 # ----------------------------------------------------------------- settings
@@ -76,18 +73,6 @@ def test_nominal_rf_scan_settings_are_the_trims_alone():
     assert settings
     assert all(s.knob and s.pt == 0.0 and s.rf_offset == 0.0 for s in settings)
     assert all(s.dk != 0.0 for s in settings)
-
-
-@needs_scan
-def test_an_absolute_plane_adds_the_static_orbit_once_with_the_other_plane_differenced():
-    delta = scan_settings(P23_P13_FINAL, _model())
-    absolute = scan_settings(P23_P13_FINAL, _model(), absolute_planes=("y",))
-
-    (static,) = [s for s in absolute if s.corrector == UNTRIMMED]
-    assert static.knob is None and static.dk == 0.0
-    assert len(absolute) == len(delta) + 1
-    # The vertical orbit is the machine's own (millimetres); the horizontal one is a difference of the same acquisitions.
-    assert static.orbit["Y"].abs().max() > 10 * static.orbit["X"].abs().max()
 
 
 def test_a_scan_without_nominal_rf_has_no_momentum_reference():
@@ -131,13 +116,13 @@ def test_a_series_sets_only_its_kick_at_standing_plus_dk():
     assert series[0].machine_state == {KNOB: 2e-5 + 1e-4}
 
 
-def test_an_untrimmed_orbit_sets_no_kick_and_carries_the_absolute_planes():
+def test_an_untrimmed_orbit_sets_no_kick_and_no_absolute_plane():
     untrimmed = CorrectorSetting(UNTRIMMED, None, 0.0, _orbit(1e-3), pt=1e-3)
 
-    series = closed_orbit_series([untrimmed], STANDING, absolute_planes=("y",))
+    series = closed_orbit_series([untrimmed], STANDING)
 
     assert series[0].machine_state == {}
-    assert series[0].absolute_planes == ("y",)
+    assert series[0].absolute_planes == ()
     assert series[0].measurements[0].pt == 1e-3
 
 
@@ -191,18 +176,14 @@ def test_the_quad_circuit_choice_moves_the_response(sequence_file):
 
 @pytest.mark.slow
 def test_a_delta_orbit_is_the_same_on_either_baseline(sequence_file):
-    """A delta fit may trim from zero correctors, an absolute one may not.
-
-    ``co(k + dk) - co(k)`` is independent of ``k`` for a linear machine, but the absolute orbit moves by millimetres.
-    """
+    """``co(k + dk) - co(k)`` is independent of ``k`` for a linear machine, but the absolute orbit moves by millimetres."""
     from tests.madng_helpers import closed_orbit, open_interface, set_knob
 
     model = _machine_model(sequence_file)
     interface = open_interface(sequence_file)
     try:
         absolutes, deltas = [], []
-        for planes in ((), ("y",)):
-            standing = standing_state(model, planes)
+        for standing in (standing_state(model), {**model.tune_knobs, **model.corrector_knobs}):
             for name, value in standing.items():
                 set_knob(interface, name, value)
             before = closed_orbit(interface)["X"].to_numpy()

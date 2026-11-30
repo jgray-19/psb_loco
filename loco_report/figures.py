@@ -15,8 +15,8 @@ from loco_report import metrics
 from loco_report.data import RESIDUAL_TARGETS, Results
 from loco_report.style import (
     CASE_COLOURS,
+    case_colour,
     FAMILIES,
-    MAX_PANELS,
     MEASURED_BPM_RE,
     PREFIT_COLOUR,
     START_COLOUR,
@@ -60,7 +60,7 @@ def _save(figure, path: Path) -> Path:
 
 
 def family_by_s(results: Results, page: Page, suffix: str, output: Path) -> list[Path]:
-    """Every magnet's fitted strength against s, one panel per case."""
+    """Every magnet's fitted strength against s, one panel per case, all in one figure."""
     blocks = {}
     for slug in results.valid(page.cases):
         block = results.knobs(slug)
@@ -69,23 +69,13 @@ def family_by_s(results: Results, page: Page, suffix: str, output: Path) -> list
             blocks[slug] = block
     if not blocks:
         return []
-
     family = FAMILIES[suffix]
-    # Cases beyond the panel cap spill into numbered figures.
-    items = list(blocks.items())
-    chunks = [items[i:i + MAX_PANELS] for i in range(0, len(items), MAX_PANELS)]
-    written = []
-    for index, chunk in enumerate(chunks):
-        part = "" if len(chunks) == 1 else f"_{index + 1}"
-        written.append(_family_panel(
-            results, page, family, chunk,
-            output / f"{page.slug}_{suffix.lstrip('.')}_by_s{part}.png",
-        ))
-    return written
+    return [_family_panel(results, page, family, list(blocks.items()),
+                          output / f"{page.slug}_{suffix.lstrip('.')}_by_s.png")]
 
 
 def _family_panel(results, page, family, blocks, path) -> Path:
-    figure, axes = panels(len(blocks), sharey=True)
+    figure, axes = panels(len(blocks), sharey=True, limit=len(blocks))
     for axis, (slug, block) in zip(axes, blocks, strict=True):
         s = block["s"].to_numpy()
         values = family.scale * block["value"].to_numpy()
@@ -98,6 +88,11 @@ def _family_panel(results, page, family, blocks, path) -> Path:
         axis.set_ylabel(family.axis_label, fontsize=8)
         axis.set_title(page.label(slug), fontsize=9, loc="left")
         style_axis(axis)
+    # Limits follow the fitted values of the last two cases, not the error bars or the plain first case.
+    focus = [family.scale * block["value"].to_numpy() for _, block in blocks[-2:]]
+    low, high = min(0.0, *(v.min() for v in focus)), max(0.0, *(v.max() for v in focus))
+    margin = 0.15 * (high - low)
+    axes[0].set_ylim(low - margin, high + margin)
     axes[-1].set_xlabel("s [m]")
     axes[0].legend(
         handles=[
@@ -111,41 +106,77 @@ def _family_panel(results, page, family, blocks, path) -> Path:
 
 
 def gains(results: Results, page: Page, output: Path) -> list[Path]:
-    """Corrector gains by corrector, and BPM gains against s, for the cases that fitted them."""
+    """Corrector gains by corrector (where fitted), and BPM gains against s, for the cases that fitted them; error bars are 1 sigma."""
     fitted = {slug: results.gains(slug) for slug in results.valid(page.cases)}
     fitted = {slug: gain for slug, gain in fitted.items() if not gain.empty}
     if not fitted:
         return []
-    figure, axes = panels(2, sharex=False)
+    errors = {slug: results.gain_uncertainties(slug) for slug in fitted}
     correctors = sorted(
         {name for gain in fitted.values() for name in gain.index if name.startswith("corrgain.")},
         key=lambda name: (name.split(".")[1][:3] != "DHZ", name),
     )
-    positions = np.arange(len(correctors))
-    width = 0.8 / len(fitted)
-    for index, ((slug, gain), colour) in enumerate(zip(fitted.items(), CASE_COLOURS, strict=False)):
-        axes[0].bar(positions + (index - (len(fitted) - 1) / 2) * width,
-                    [gain.get(name, np.nan) for name in correctors],
-                    width=width, color=colour, alpha=0.85, label=page.label(slug))
-    axes[0].axhline(0.0, color="k", linewidth=0.8, alpha=0.5)
-    axes[0].set_xticks(positions, [name.split(".")[1] for name in correctors], rotation=45, fontsize=7)
-    axes[0].set_ylabel("corrector kick gain $g$", fontsize=8)
-    axes[0].legend(fontsize=7)
-    legend_headroom(axes[0])
-    style_axis(axes[0])
-    for (slug, gain), colour in zip(fitted.items(), CASE_COLOURS, strict=False):
+    figure, axes = panels(2 if correctors else 1, sharex=False)
+    bpm_axis = axes[-1]
+    if correctors:
+        positions = np.arange(len(correctors))
+        width = 0.8 / len(fitted)
+        for index, (slug, gain) in enumerate(fitted.items()):
+            axes[0].bar(positions + (index - (len(fitted) - 1) / 2) * width,
+                        [gain.get(name, np.nan) for name in correctors],
+                        yerr=[errors[slug].get(name, np.nan) for name in correctors],
+                        error_kw={"elinewidth": 0.9, "capsize": 2.0, "ecolor": "black"},
+                        width=width, color=case_colour(page, slug), alpha=0.85, label=page.label(slug))
+        axes[0].axhline(0.0, color="k", linewidth=0.8, alpha=0.5)
+        axes[0].set_xticks(positions, [name.split(".")[1] for name in correctors], rotation=45, fontsize=7)
+        axes[0].set_ylabel("corrector kick gain $g$", fontsize=8)
+        axes[0].legend(fontsize=7)
+        legend_headroom(axes[0])
+        style_axis(axes[0])
+    for slug, gain in fitted.items():
         for plane, marker in (("x", "o"), ("y", "s")):
             names = [n for n in gain.index if n.startswith(f"bpmgain.{plane}.")]
             s = [results.positions.get(n.split(".", 2)[2], np.nan) for n in names]
-            axes[1].plot(s, gain[names].to_numpy(), marker, color=colour, alpha=0.85,
-                         label=f"{PLANE_WORD[plane]}")
-    axes[1].axhline(0.0, color="k", linewidth=0.8, alpha=0.5)
-    axes[1].set_xlabel("s [m]")
-    axes[1].set_ylabel("BPM gain $b$", fontsize=8)
-    axes[1].legend(fontsize=7, ncols=2)
-    legend_headroom(axes[1])
-    style_axis(axes[1])
+            bpm_axis.errorbar(s, gain[names].to_numpy(), yerr=errors[slug].reindex(names).to_numpy(), fmt=marker,
+                              color=case_colour(page, slug), alpha=0.85, elinewidth=0.9, capsize=2.0)
+    bpm_axis.axhline(0.0, color="k", linewidth=0.8, alpha=0.5)
+    bpm_axis.set_xlabel("s [m]")
+    bpm_axis.set_ylabel("BPM gain $b$", fontsize=8)
+    # Colour names the case; the marker names the plane. With no corrector panel the case colours go here.
+    handles = [
+        Line2D([], [], marker="o", linestyle="", color="0.3", label="horizontal BPM gain"),
+        Line2D([], [], marker="s", linestyle="", color="0.3", label="vertical BPM gain"),
+    ]
+    if not correctors:
+        handles += [Line2D([], [], color=case_colour(page, slug), linewidth=3, label=page.label(slug)) for slug in fitted]
+    bpm_axis.legend(handles=handles, fontsize=7, ncols=2, loc="upper left")
+    legend_headroom(bpm_axis)
+    style_axis(bpm_axis)
     return [_save(figure, output / f"{page.slug}_gains.png")]
+
+
+def bpm_rolls(results: Results, page: Page, output: Path) -> list[Path]:
+    """Fitted BPM roll against s, for the cases that fitted it; error bars are 1 sigma."""
+    fitted = {slug: results.gains(slug) for slug in results.valid(page.cases)}
+    fitted = {
+        slug: gain[[name for name in gain.index if str(name).startswith("bpmroll.")]]
+        for slug, gain in fitted.items()
+    }
+    fitted = {slug: gain for slug, gain in fitted.items() if not gain.empty}
+    if not fitted:
+        return []
+    figure, axes = panels(1, sharex=False)
+    axis = axes[-1]
+    for slug, roll in fitted.items():
+        errors = results.gain_uncertainties(slug).reindex(roll.index)
+        s = [results.positions.get(name.split(".", 1)[1], np.nan) for name in roll.index]
+        axis.errorbar(s, 1e3 * roll.to_numpy(), yerr=1e3 * errors.to_numpy(), fmt="o",
+                      color=case_colour(page, slug), alpha=0.85, elinewidth=0.9, capsize=2.0)
+    axis.axhline(0.0, color="k", linewidth=0.8, alpha=0.5)
+    axis.set_xlabel("s [m]")
+    axis.set_ylabel("BPM roll [mrad]", fontsize=8)
+    style_axis(axis)
+    return [_save(figure, output / f"{page.slug}_bpm_rolls.png")]
 
 
 def family_significance(results: Results, page: Page, suffix: str,
@@ -165,7 +196,8 @@ def family_significance(results: Results, page: Page, suffix: str,
     figure, axes = panels(1)
     axis = axes[0]
     mark_bpms(axis, results.positions, label=True)
-    for (slug, block), colour in zip(blocks.items(), CASE_COLOURS, strict=False):
+    for slug, block in blocks.items():
+        colour = case_colour(page, slug)
         sigma = block["uncertainty"].to_numpy()
         significance = np.abs(block["value"].to_numpy()) / np.where(sigma > 0, sigma, np.nan)
         axis.step(block["s"], significance, where="mid", color=colour,
@@ -333,7 +365,8 @@ def phase_advance(results: Results, page: Page, output: Path) -> list[Path]:
                           yerr=measured.get(f"phase_{plane}_err"), fmt="o",
                           color="k", markersize=5, zorder=4, elinewidth=0.9,
                           capsize=2.0, label="measured")
-        for (slug, frame), colour in zip(frames.items(), CASE_COLOURS, strict=False):
+        for slug, frame in frames.items():
+            colour = case_colour(page, slug)
             aligned = frame.set_index("element")
             fitted_mu = aligned[f"phase_error_{plane}"] + start[mu].reindex(aligned.index)
             case_s, case_advance = _phase_advance_from_mu(fitted_mu, start["s"])
@@ -356,6 +389,7 @@ def _optics_figure(results, page, drawn, start_frame, prefit, measured, referenc
         plane = column[-1] if column[-1] in "xy" else ""
         mark_bpms(axis, results.positions, label=index == 0)
         axis.axhline(0.0, color="k", linewidth=0.8, alpha=0.5)
+        focus_values = []
         measured_beat = (
             measured[f"beat_{plane}_{reference}"]
             if not measured.empty and f"beat_{plane}_{reference}" in measured.columns
@@ -366,6 +400,7 @@ def _optics_figure(results, page, drawn, start_frame, prefit, measured, referenc
         if stem in ("coupling", "dispersion"):
             start_column = f"{column}_start"
             if start_column in start_frame.columns:
+                focus_values.append(start_frame[start_column].to_numpy())
                 axis.plot(start_frame["s"], start_frame[start_column],
                           color=START_COLOUR, linewidth=2.0, linestyle="--",
                           label=reference_label, zorder=1)
@@ -373,6 +408,15 @@ def _optics_figure(results, page, drawn, start_frame, prefit, measured, referenc
             _draw_measured_dispersion(axis, results, plane)
         if stem == "coupling":
             _draw_measured_rdt(axis, measured, column)
+        for slug, frame in drawn.items():
+            colour = case_colour(page, slug)
+            values = frame[column].to_numpy()
+            text = _curve_rms(results, column, frame["element"].to_numpy(), values,
+                              measured_beat)
+            focus_values.append(quantity.scale * values)
+            axis.plot(frame["s"], quantity.scale * values, color=colour,
+                      linewidth=1.5, alpha=0.9,
+                      label=f"{page.label(slug)}, rms {text}")
         if column in prefit:
             pre_s, pre_values = prefit[column]
             text = _curve_rms(results, column, prefit["_elements"][1], pre_values,
@@ -380,13 +424,18 @@ def _optics_figure(results, page, drawn, start_frame, prefit, measured, referenc
             axis.plot(pre_s, quantity.scale * pre_values, color=PREFIT_COLOUR,
                       linewidth=1.8, linestyle=":", zorder=2,
                       label=f"machine-knob model, un-fitted, rms {text}")
-        for (slug, frame), colour in zip(drawn.items(), CASE_COLOURS, strict=False):
-            values = frame[column].to_numpy()
-            text = _curve_rms(results, column, frame["element"].to_numpy(), values,
-                              measured_beat)
-            axis.plot(frame["s"], quantity.scale * values, color=colour,
-                      linewidth=1.5, alpha=0.9,
-                      label=f"{page.label(slug)}, rms {text}")
+            prefit_line = axis.lines[-1]
+            # Un-fitted curves can be an order of magnitude larger than anything fitted: keep the scale on the fits.
+            focus = np.concatenate(focus_values) if focus_values else np.array([])
+            focus = focus[np.isfinite(focus)]
+            if focus.size and np.abs(quantity.scale * pre_values).max() > 3 * np.abs(focus).max():
+                low, high = focus.min(), focus.max()
+                pad = 0.25 * (high - low if high > low else abs(high) or 1.0)
+                axis.set_ylim(low - pad, high + pad)
+                # Off scale it only draws as spikes: say so in the panel instead of drawing it.
+                prefit_line.remove()
+                axis.text(0.995, 0.03, f"un-fitted machine-knob model off scale (peak {np.abs(quantity.scale * pre_values).max():.3g})",
+                          transform=axis.transAxes, ha="right", fontsize=6, color="0.35")
         axis.set_ylabel(AXIS_LABEL[column], fontsize=8)
         style_axis(axis)
     axes[-1].set_xlabel("s [m]")
@@ -458,7 +507,8 @@ def _residual_figure(page, frames, axis_label, path) -> Path:
     figure, axes = panels(2)
     bpms: list[str] = []
     for axis, plane in zip(axes, ("x", "y"), strict=True):
-        for (slug, frame), colour in zip(frames.items(), CASE_COLOURS, strict=False):
+        for slug, frame in frames.items():
+            colour = case_colour(page, slug)
             per_bpm = metrics.per_bpm_rms(frame, plane)
             if per_bpm.empty:
                 continue
@@ -489,6 +539,30 @@ SCORE_TARGETS = (
 )
 
 
+def _measurement_floor(predictions: Path) -> list[float]:
+    """Measurement rms error over measured rms, in percent, per ``SCORE_TARGETS`` entry (nan if unavailable)."""
+    frames = {
+        name: pd.read_parquet(predictions / f"start-model.{name}.parquet")
+        for name in ("delta", "absolute", "dispersion")
+        if (predictions / f"start-model.{name}.parquet").exists()
+    }
+    floor = []
+    for column, _ in SCORE_TARGETS:
+        kind, plane = column.split("_")
+        name = {"static": "absolute"}.get(kind, kind)
+        frame = frames.get(name)
+        if frame is None:
+            floor.append(np.nan)
+            continue
+        if kind == "static":
+            frame = frame[frame["rf_offset"] == 0.0]
+        frame = frame[(frame["plane"] == plane)].dropna(subset=["model"])
+        error = "measured_error" if kind == "dispersion" else "error"
+        floor.append(100 * metrics.rms(frame[error]) / metrics.rms(frame["measured"])
+                     if len(frame) else np.nan)
+    return floor
+
+
 def scores(results: Results, page: Page, output: Path) -> list[Path]:
     """Residual against each scored measurement, per case, log scale."""
     frame = results.scoreboard
@@ -506,11 +580,17 @@ def scores(results: Results, page: Page, output: Path) -> list[Path]:
         values = [100 * frame.loc[slug, f"{column}_rel"] for column, _ in SCORE_TARGETS]
         drawn.extend(values)
         offsets = np.arange(len(SCORE_TARGETS)) + (index - (len(rows) - 1) / 2) * width
-        colour = "0.45" if slug == "start-model" else CASE_COLOURS[
-            (index - 1) % len(CASE_COLOURS)
-        ]
+        colour = "0.45" if slug == "start-model" else case_colour(page, slug)
         label = "machine-knob model — no fit" if slug == "start-model" else page.label(slug)
         axis.bar(offsets, values, width=width * 0.92, color=colour, label=label)
+    floor = _measurement_floor(results.predictions)
+    group = 0.8 * 0.92
+    for position, value in enumerate(floor):
+        if np.isfinite(value):
+            drawn.append(value)
+            axis.hlines(value, position - group / 2, position + group / 2, color="k",
+                        linewidth=2.0, zorder=4,
+                        label="measurement error" if position == 0 else None)
     # Log y: one 3700% bar would otherwise flatten the 0-100% band entirely.
     log_axis(axis, drawn, floor=0.1)
     axis.set_xticks(range(len(SCORE_TARGETS)))
@@ -574,7 +654,7 @@ def case_tunes(results: Results, page: Page, output: Path) -> list[Path]:
             start[plane] + float(frame[f"phase_error_{axis}"].iloc[-1])
             for plane, axis in ((0, "x"), (1, "y"))
         ])
-        colours.append(CASE_COLOURS[index % len(CASE_COLOURS)])
+        colours.append(case_colour(page, slug))
     if len(tunes) < 3:
         return []
 
@@ -634,7 +714,7 @@ def case_chromaticity(results: Results, page: Page, output: Path) -> list[Path]:
             _wrap(page.label(slug)),
             [beta * float(frame["dq_dpt_x"].iloc[0]),
              beta * float(frame["dq_dpt_y"].iloc[0])],
-            CASE_COLOURS[index % len(CASE_COLOURS)],
+            case_colour(page, slug),
         ))
     if not cases:
         return []

@@ -17,9 +17,9 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from adelmo.machine.accelerators.psb import PSB as OptimiserPSB
-from adelmo.machine.mad.optimising_mad_interface import GenericMadInterface
-from adelmo.machine.mad.machine_state import merge_machine_states
+from accelmo.machine.accelerators.psb import PSB as OptimiserPSB
+from accelmo.backend.madng.interface import MadInterface
+from accelmo.machine.machine_state import merge_machine_states
 
 from loco_common.model import build_model
 
@@ -65,9 +65,10 @@ class Lattice:
         accelerator = OptimiserPSB(
             ring=3, sequence_file=str(self.sequence_file), kinetic_energy=0.16
         )
-        interface = GenericMadInterface(
+        interface = MadInterface(
             accelerator=accelerator,
-            machine_state=merge_machine_states(self.model.corrector_knobs, self.model.tune_knobs) or None,
+            machine_state=merge_machine_states(self.model.corrector_knobs, self.model.tune_knobs)
+            or None,
         )
         try:
             if attach_dpsi:
@@ -75,9 +76,7 @@ class Lattice:
             for line in lines:
                 interface.mad.send(line)
             twiss = interface.run_twiss(observe=1, method=6)
-            vertical = pd.Series(
-                twiss["dy"].astype(float).to_numpy(), index=twiss.index
-            )
+            vertical = pd.Series(twiss["dy"].astype(float).to_numpy(), index=twiss.index)
             result = {
                 "y_co": rms(twiss["y"]),
                 "x_co": rms(twiss["x"]),
@@ -101,7 +100,7 @@ class Lattice:
         accelerator = OptimiserPSB(
             ring=3, sequence_file=str(self.sequence_file), kinetic_energy=0.16
         )
-        interface = GenericMadInterface(accelerator=accelerator)
+        interface = MadInterface(accelerator=accelerator)
         try:
             table = interface.run_twiss(observe=0, method=6)
         finally:
@@ -127,8 +126,7 @@ def line(label: str, result: dict, baseline: dict) -> str:
     shape = result.get("shape")
     return (
         f"{label:38} {result['dy']:8.4f} {result['y_co']:10.3e} {result['dx']:8.4f} "
-        f"{result['q2'] - baseline['q2']:+8.4f}"
-        + (f" {shape:+8.3f}" if shape is not None else "")
+        f"{result['q2'] - baseline['q2']:+8.4f}" + (f" {shape:+8.3f}" if shape is not None else "")
     )
 
 
@@ -144,9 +142,7 @@ def main() -> None:
         type=Path,
         default=Path("models/model_qx0.165000_qy0.227500/psb3_saved.seq"),
     )
-    parser.add_argument(
-        "--predictions", type=Path, default=Path("results/matrix/predictions")
-    )
+    parser.add_argument("--predictions", type=Path, default=Path("results/matrix/predictions"))
     parser.add_argument("--seeds", type=int, default=6)
     args = parser.parse_args()
     logging.basicConfig(level=logging.ERROR)
@@ -157,10 +153,7 @@ def main() -> None:
     base = lattice.run([])
 
     print(f"\n{len(quadrupoles)} quadrupoles, {len(bends)} bends")
-    print(
-        f"{'MEASURED':38} {MEASURED['dy']:8.4f} {MEASURED['y_co']:10.3e} "
-        f"{MEASURED['dx']:8.4f}"
-    )
+    print(f"{'MEASURED':38} {MEASURED['dy']:8.4f} {MEASURED['y_co']:10.3e} {MEASURED['dx']:8.4f}")
     print(header(reference is not None))
     print(line("baseline (start model)", base, base))
 
@@ -219,9 +212,7 @@ def main() -> None:
     print(line("dpsi set, no misalign table", no_table, base))
     print(line("dpsi set, misalign table carries it", with_table, base))
     print(line("element tilt (reference)", rolled, base))
-    agreement = float(
-        np.corrcoef(with_table["dy_vector"], rolled["dy_vector"])[0, 1]
-    )
+    agreement = float(np.corrcoef(with_table["dy_vector"], rolled["dy_vector"])[0, 1])
     print(f"\n   dispersion-pattern correlation, dpsi vs tilt: {agreement:+.6f}")
     print(
         "   dpsi with no table is a silent no-op: "

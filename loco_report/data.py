@@ -58,6 +58,14 @@ class Results:
         path = self.matrix / option / "gains.csv"
         return pd.read_csv(path).set_index("parameter")["value"] if path.exists() else pd.Series(dtype=float)
 
+    def gain_uncertainties(self, option: str) -> pd.Series:
+        """The ``uncertainty`` column of ``gains.csv``, by the same names as :meth:`gains`; NaN where the fit reported none."""
+        path = self.matrix / option / "gains.csv"
+        if not path.exists():
+            return pd.Series(dtype=float)
+        frame = pd.read_csv(path).set_index("parameter")
+        return frame["uncertainty"] if "uncertainty" in frame.columns else pd.Series(np.nan, index=frame.index)
+
     def summary(self, option: str) -> dict:
         return read_json(self.matrix / option / "summary.json")
 

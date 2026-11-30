@@ -1,6 +1,6 @@
 """Momentum fit layouts shared by every campaign tool.
 
-``single`` is not reported: its absolute fits warm-start the ``multi`` ones."""
+``single`` is not reported."""
 
 from __future__ import annotations
 

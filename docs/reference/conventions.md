@@ -41,8 +41,9 @@ worker's own momentum.
 
 ## Prior
 
-`prior_strength` is 1e-4, per family rather than one global scalar. It is the
-measured knee at 244 settings, not a tuning parameter.
+Every knob has a Gaussian prior of absolute width: `quadrupoles` 5e-3 (`dk1l`) and
+`quad_tilt` 5e-3 rad (`poco.run_poco.FAMILIES`, overridden by `--knob-sigma`); the
+other families take `psb_md.error_model` (dk0l 3.13e-4 of each bend's k0·L, dy 0.083 mm).
 
 ## Machine-knob model
 

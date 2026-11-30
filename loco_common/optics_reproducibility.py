@@ -23,9 +23,9 @@ logger = logging.getLogger(__name__)
 REPLICAS = 100
 
 
-def lin_bases(folder_root: Path) -> list[Path]:
-    """Every kick under *folder_root* that has a paired ``.linx``/``.liny``."""
-    lin_dir = folder_root / "driven" / "lin_files"
+def lin_bases(folder_root: Path, driven: str = "driven") -> list[Path]:
+    """Every kick under *folder_root*/*driven* that has a paired ``.linx``/``.liny``."""
+    lin_dir = folder_root / driven / "lin_files"
     bases = sorted(
         path.with_suffix("")
         for path in lin_dir.glob("*.linx")
@@ -66,10 +66,11 @@ def bootstrap_frames(
     replicas: int = REPLICAS,
     seed: int = 0,
     single: bool = False,
+    driven: str = "driven",
 ) -> pd.DataFrame:
     """One row per (replica, BPM). *single* runs each kick alone; a diagnostic only (one kick is too ill-conditioned)."""
     model_dir = folder_root / "omc3_model"
-    bases = lin_bases(folder_root)
+    bases = lin_bases(folder_root, driven)
     rng = np.random.default_rng(seed)
     draws = (
         [[base] for base in bases]
@@ -95,9 +96,10 @@ def bootstrap_errors(
     *,
     replicas: int = REPLICAS,
     seed: int = 0,
+    driven: str = "driven",
 ) -> pd.DataFrame:
     """Per-BPM bootstrap error for every measured column *read_frame* returns (``beta_x`` -> ``beta_x_err``)."""
-    frames = bootstrap_frames(folder_root, read_frame, replicas=replicas, seed=seed)
+    frames = bootstrap_frames(folder_root, read_frame, replicas=replicas, seed=seed, driven=driven)
     measured = [
         column
         for column in frames.columns
@@ -114,13 +116,14 @@ def apply_bootstrap_errors(
     *,
     replicas: int = REPLICAS,
     seed: int = 0,
+    driven: str = "driven",
 ) -> pd.DataFrame:
     """*measured* with the bootstrap added in quadrature to its quoted errors.
 
     Added, not substituted: the bootstrap misses folder-common effects (kick normalisation, BPM
     calibration) that omc3's bar carries. A column the bootstrap could not produce keeps omc3's bar.
     """
-    errors = bootstrap_errors(folder_root, read_frame, replicas=replicas, seed=seed)
+    errors = bootstrap_errors(folder_root, read_frame, replicas=replicas, seed=seed, driven=driven)
     updated = measured.copy()
     for column in errors.columns:
         if column not in updated.columns:

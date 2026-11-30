@@ -5,27 +5,22 @@ from __future__ import annotations
 import pandas as pd
 
 
-def open_interface(
-    sequence_file, *, ring: int = 3, kinetic_energy: float = 0.16, **optimise
-):
+def open_interface(sequence_file, *, ring: int = 3, kinetic_energy: float = 0.16, **optimise):
     """A MAD-NG interface on the ring-3 sequence, BPMs observed.
 
     With no ``errors`` / ``misalignments`` this is the bare model. Pass a family
     (``misalignments={"quad": {"dy"}}``) to get the knob-creating interface, the only way to
     *set* a misalignment (a bare interface silently ignores ``element.dy``).
     """
-    from adelmo.machine.accelerators.psb import PSB as OptimiserPSB
-    from adelmo.machine.mad.optimising_mad_interface import (
-        GenericMadInterface,
-        GradientDescentMadInterface,
-    )
+    from accelmo.machine.accelerators.psb import PSB as OptimiserPSB
+    from accelmo.backend.madng.interface import MadInterface
 
     accelerator = OptimiserPSB(
         ring=ring, sequence_file=sequence_file, kinetic_energy=kinetic_energy, **optimise
     )
     if not optimise:
-        return GenericMadInterface(accelerator=accelerator)
-    return GradientDescentMadInterface(accelerator=accelerator)
+        return MadInterface(accelerator=accelerator)
+    return MadInterface(accelerator=accelerator, create_knobs=True)
 
 
 def set_knob(interface, name: str, value: float) -> None:

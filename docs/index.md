@@ -13,9 +13,8 @@ modes.
 
 -   __[Inverted tunes](inverted_tunes/reports/index.md)__
 
-    Every fit at the inverted working point: delta, absolute and per-magnet
-    parametrisations, single and multi momentum, the measured optics and the
-    error-injection scenarios.
+    Every fit at the inverted working point, one page per fitted option, the
+    measured optics and the error-injection scenarios.
 
 -   __[Normal tunes](normal_tunes/reports/index.md)__
 

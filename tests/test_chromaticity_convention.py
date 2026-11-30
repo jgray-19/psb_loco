@@ -26,13 +26,15 @@ def test_madng_dq_dpt_is_converted_to_dq_ddelta_without_tune_normalisation():
 
 
 def test_all_ctimes_share_one_slope_but_keep_independent_tune_intercepts():
-    pt = np.array([
-        [-2e-3, -2e-3, -2e-3],
-        [-1e-3, -1e-3, -1e-3],
-        [0.0, 0.0, 0.0],
-        [1e-3, 1e-3, 1e-3],
-        [2e-3, 2e-3, 2e-3],
-    ])
+    pt = np.array(
+        [
+            [-2e-3, -2e-3, -2e-3],
+            [-1e-3, -1e-3, -1e-3],
+            [0.0, 0.0, 0.0],
+            [1e-3, 1e-3, 1e-3],
+            [2e-3, 2e-3, 2e-3],
+        ]
+    )
     intercepts = np.array([4.17, 4.18, 4.16])
     tunes = intercepts + (-6.5 * pt)
 
@@ -46,11 +48,11 @@ def test_all_ctimes_share_one_slope_but_keep_independent_tune_intercepts():
 @pytest.mark.slow
 def test_madng_twiss_dispersion_and_chromaticity_are_derivatives_by_pt(sequence_file):
     """Pin the MAD-NG convention against explicit method-6 finite differences."""
-    from adelmo.machine.accelerators.psb import PSB as OptimiserPSB
-    from adelmo.machine.mad.optimising_mad_interface import GenericMadInterface
+    from accelmo.machine.accelerators.psb import PSB as OptimiserPSB
+    from accelmo.backend.madng.interface import MadInterface
 
     accelerator = OptimiserPSB(ring=3, sequence_file=sequence_file, kinetic_energy=0.16)
-    interface = GenericMadInterface(accelerator=accelerator)
+    interface = MadInterface(accelerator=accelerator)
     dpp = 1e-4
     pt = accelerator.dp2pt(dpp)
     try:
@@ -69,8 +71,7 @@ def test_madng_twiss_dispersion_and_chromaticity_are_derivatives_by_pt(sequence_
         nominal.loc[common, "dx"].to_numpy(dtype=float), rel=5e-4, abs=1e-7
     )
     for plane in (1, 2):
-        tune_fd = (
-            float(positive.headers[f"q{plane}"])
-            - float(negative.headers[f"q{plane}"])
-        ) / (2 * pt)
+        tune_fd = (float(positive.headers[f"q{plane}"]) - float(negative.headers[f"q{plane}"])) / (
+            2 * pt
+        )
         assert float(nominal.headers[f"dq{plane}"]) == pytest.approx(tune_fd, rel=5e-4)

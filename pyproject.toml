@@ -10,33 +10,40 @@ requires-python = ">=3.11,<3.12"
 license = "MIT"
 authors = [{ name = "Joshua Gray" }]
 dependencies = [
-    "adelmo",
+    "accelmo",
     "matplotlib",
     "numpy",
     "pandas",
     "psb-md",
     "pyarrow",
+    "pymadng-utils",
     "tfs-pandas",
     "tmom-recon",
     "turn_by_turn==1.5.0",
 ]
 
 [project.optional-dependencies]
-test = ["pytest", "xsuite", "xtrack-tools"]
+test = [
+    "pytest",
+    "xsuite",
+    "xtrack>=0.118.6",
+    "xtrack-tools",
+]
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["loco_common*", "loco_report*", "poco*", "phase_advance_constraint*"]
+include = ["loco_common*", "loco_report*", "poco*"]
 
 [tool.uv]
 package = true
 environments = ["sys_platform == 'linux'"]
+override-dependencies = ["pymadng-utils[model]"]
 
 [tool.uv.sources]
-adelmo = { path = "../sgd-magnet-tuner", editable = true }
+accelmo = { path = "../sgd-magnet-tuner", editable = true }
 psb-md = { path = "../psb_md", editable = true }
 tmom-recon = { path = "../tmom-recon", editable = true }
-xtrack-tools = { path = "../xtrack-tools", editable = true }
+xtrack-tools = { git = "https://github.com/jgray-19/xtrack_tools", rev = "0e6779d35546db12182a99d25c1cba60d395c90e" }
 
 [tool.pytest.ini_options]
 markers = [

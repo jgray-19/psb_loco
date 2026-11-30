@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pandas as pd
 
 from loco_common.campaign import INVERTED_PAGE_CAMPAIGNS, NORMAL_PAGE_CAMPAIGNS
-from loco_common.case_names import DELTA_PAGE
+from loco_common.case_names import SCENARIO_PAGE
 from loco_common.fit_mode import fit_mode_by_slug
 from loco_common.model import DEFAULT_SEQUENCE_FILE, build_model, model_element_positions
 from scripts.plot_knobs import read_knobs
@@ -95,7 +95,7 @@ def analyse_direction(
 
     baseline, *scenarios = page_campaigns
     for mode in (fit_mode_by_slug("multi"),):
-        for case_slug in DELTA_PAGE.cases:
+        for case_slug in SCENARIO_PAGE.cases:
             base_path = mode.results_root(baseline) / case_slug / "knobs.csv"
             if not base_path.exists():
                 logger.info(

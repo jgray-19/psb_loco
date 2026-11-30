@@ -5,10 +5,11 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
-from adelmo.machine.accelerators.psb import PSB as OptimiserPSB
-from adelmo.optimisers.levenberg_marquardt import LevenbergMarquardtConfig
-from adelmo.fitting.config import SequenceConfig
-from adelmo.poco.closed_orbit import ClosedOrbitFitter, ClosedOrbitMeasurement, ClosedOrbitSeries
+from accelmo.config import WorkerRuntime
+from accelmo.machine.accelerators.psb import PSB as OptimiserPSB
+from accelmo.optimisers.levenberg_marquardt import LevenbergMarquardtConfig
+from accelmo.fitting.config import SequenceConfig
+from accelmo.poco.closed_orbit import ClosedOrbitFitter, ClosedOrbitMeasurement, ClosedOrbitSeries
 
 pytestmark = pytest.mark.slow
 
@@ -30,10 +31,11 @@ def _orbit(rng) -> pd.DataFrame:
 
 def _series() -> list[ClosedOrbitSeries]:
     rng = np.random.default_rng(1)
+    reference = _orbit(rng)
     return [
         ClosedOrbitSeries(
             measurements=tuple(
-                ClosedOrbitMeasurement(orbit=_orbit(rng), pt=pt) for pt in (-1e-3, 0.0, 1e-3)
+                ClosedOrbitMeasurement(orbit=_orbit(rng), pt=pt, reference=reference) for pt in (-1e-3, 0.0, 1e-3)
             ),
             machine_state={"k" + name.replace(".", "").lower(): 5e-5 * (1 + i)},
             label=name,
@@ -43,7 +45,7 @@ def _series() -> list[ClosedOrbitSeries]:
 
 
 def _fit(sequence_file, max_workers, tmp_path):
-    from adelmo.fitting.config import OutputConfig
+    from accelmo.fitting.config import OutputConfig
 
     fitter = ClosedOrbitFitter(
         accelerator=OptimiserPSB(
@@ -56,8 +58,8 @@ def _fit(sequence_file, max_workers, tmp_path):
         sequence_config=SequenceConfig(magnet_range="$start/$end"),
         series=_series(),
         lm_config=LevenbergMarquardtConfig(max_iterations=2),
-        output_config=OutputConfig(tensorboard_root=tmp_path / str(max_workers)),
-        max_workers=max_workers,
+        output_config=OutputConfig(run_log_root=tmp_path / str(max_workers)),
+        runtime=WorkerRuntime(max_workers),
     )
     try:
         knobs = fitter.run().knobs
