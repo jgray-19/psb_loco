@@ -76,6 +76,7 @@ for campaign in $CAMPAIGNS; do
 done
 wait_all measured_optics
 
+# Stage 2 also reruns harpy/omc3 with the fitted BPM gains and rolls inverted (needs the fits first).
 # Stage 2: the fit pipeline, one chain per campaign, every campaign at once.
 # Only the multi-momentum fits are reported.
 # predict_loco writes scoreboard.shard1of1.csv and only --merge turns that into
@@ -89,6 +90,7 @@ for mode in multi; do
             run "predict_loco_${campaign}_${mode}"      "$PYTHON" scripts/predict_loco.py --campaign "$campaign" --momentum-mode "$mode"
             run "predict_merge_${campaign}_${mode}"     "$PYTHON" scripts/predict_loco.py --campaign "$campaign" --momentum-mode "$mode" --merge
             run "case_optics_${campaign}_${mode}"       "$PYTHON" scripts/case_optics.py --campaign "$campaign" --momentum-mode "$mode"
+            run "gain_optics_${campaign}_${mode}"       "$PYTHON" scripts/measured_optics.py --campaign "$campaign" --case none__k1+t+g__bpm-family none__k1+t+g+r__bpm-family
         ) &
         pids="$pids $!"
     done

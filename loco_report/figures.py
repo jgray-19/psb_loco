@@ -257,7 +257,7 @@ def prefit_vs_matched(start: pd.DataFrame,
 
 
 def _curve_rms(results: Results, column: str, elements, values,
-               measured_beat: pd.Series | None) -> str:
+               measured_beat: pd.Series | None, measured: pd.DataFrame) -> str:
     """One curve's rms, in the convention its quantity uses."""
     quantity = quantity_of(column)
     plane = column[-1] if column[-1] in "xy" else ""
@@ -267,7 +267,7 @@ def _curve_rms(results: Results, column: str, elements, values,
         )
     elif column.startswith("coupling"):
         value = metrics.rms_vs_measured(
-            elements, values, _measured_rdt(results.measured_optics, column),
+            elements, values, _measured_rdt(measured, column),
             relative=False,
         )
     elif column.startswith("beta_beating"):
@@ -316,7 +316,7 @@ def optics(results: Results, page: Page, output: Path) -> list[Path]:
         return []
     frames, start, matched = fitted
     # Only the tune-matched reference; the machine-knob model is already the dotted curve.
-    measured = results.measured_optics
+    measured = results.measured_optics_for(None)
     if not measured.empty and f"beat_x_{MEASURED_REFERENCE}" not in measured.columns:
         return []
 
@@ -325,7 +325,7 @@ def optics(results: Results, page: Page, output: Path) -> list[Path]:
     start_frame = next(iter(drawn.values()))
     return [
         _optics_figure(
-            results, page, drawn, start_frame, prefit, measured, MEASURED_REFERENCE,
+            results, page, drawn, start_frame, prefit, MEASURED_REFERENCE,
             stem, columns, output / f"{page.slug}_{stem}_matched.png",
         )
         for stem, _title, columns in OPTICS_FIGURES
@@ -347,7 +347,8 @@ def phase_advance(results: Results, page: Page, output: Path) -> list[Path]:
     if fitted is None:
         return []
     frames, start, matched = fitted
-    measured = results.measured_phase
+    sources = {slug: results.measured_source(slug) for slug in frames}
+    tables = {source: results.measured_phase_for(source) for source in {None, *sources.values()}}
 
     figure, axes = panels(2)
     for index, (axis, plane, mu) in enumerate(
@@ -360,11 +361,14 @@ def phase_advance(results: Results, page: Page, output: Path) -> list[Path]:
         pre_s, pre_advance = _phase_advance_from_mu(start[mu], start["s"])
         axis.plot(pre_s, pre_advance, color=PREFIT_COLOUR, linewidth=1.8,
                   linestyle=":", zorder=2, label="machine-knob model, un-fitted")
-        if not measured.empty and f"phase_{plane}" in measured.columns:
+        for source, measured in tables.items():
+            if measured.empty or f"phase_{plane}" not in measured.columns:
+                continue
+            colour, tag = _source_style(page, source, sources)
             axis.errorbar(measured["s"], measured[f"phase_{plane}"],
                           yerr=measured.get(f"phase_{plane}_err"), fmt="o",
-                          color="k", markersize=5, zorder=4, elinewidth=0.9,
-                          capsize=2.0, label="measured")
+                          color=colour, markersize=5, zorder=4, elinewidth=0.9,
+                          capsize=2.0, label=f"measured{tag}")
         for slug, frame in frames.items():
             colour = case_colour(page, slug)
             aligned = frame.set_index("element")
@@ -380,23 +384,24 @@ def phase_advance(results: Results, page: Page, output: Path) -> list[Path]:
     return [_save(figure, output / f"{page.slug}_phase_advance_matched.png")]
 
 
-def _optics_figure(results, page, drawn, start_frame, prefit, measured, reference,
+def _optics_figure(results, page, drawn, start_frame, prefit, reference,
                    stem, columns, path) -> Path:
     figure, axes = panels(2)
     reference_label = "matched model"
+    sources = {slug: results.measured_source(slug) for slug in drawn}
+    tables = {source: results.measured_optics_for(source) for source in {None, *sources.values()}}
     for index, (axis, column) in enumerate(zip(axes, columns, strict=True)):
         quantity = quantity_of(column)
         plane = column[-1] if column[-1] in "xy" else ""
         mark_bpms(axis, results.positions, label=index == 0)
         axis.axhline(0.0, color="k", linewidth=0.8, alpha=0.5)
         focus_values = []
-        measured_beat = (
-            measured[f"beat_{plane}_{reference}"]
-            if not measured.empty and f"beat_{plane}_{reference}" in measured.columns
-            else None
-        )
-        if stem == "beta_beating" and not measured.empty:
-            _draw_measured_beat(axis, measured, plane, reference)
+        beats = {source: _measured_beat_column(table, plane, reference)
+                 for source, table in tables.items()}
+        if stem == "beta_beating":
+            for source, table in tables.items():
+                if not table.empty:
+                    _draw_measured_beat(axis, table, plane, reference, *_source_style(page, source, sources))
         if stem in ("coupling", "dispersion"):
             start_column = f"{column}_start"
             if start_column in start_frame.columns:
@@ -407,12 +412,14 @@ def _optics_figure(results, page, drawn, start_frame, prefit, measured, referenc
         if stem == "dispersion":
             _draw_measured_dispersion(axis, results, plane)
         if stem == "coupling":
-            _draw_measured_rdt(axis, measured, column)
+            for source, table in tables.items():
+                _draw_measured_rdt(axis, table, column, *_source_style(page, source, sources))
         for slug, frame in drawn.items():
             colour = case_colour(page, slug)
             values = frame[column].to_numpy()
+            source = sources[slug]
             text = _curve_rms(results, column, frame["element"].to_numpy(), values,
-                              measured_beat)
+                              beats[source], tables[source])
             focus_values.append(quantity.scale * values)
             axis.plot(frame["s"], quantity.scale * values, color=colour,
                       linewidth=1.5, alpha=0.9,
@@ -420,7 +427,7 @@ def _optics_figure(results, page, drawn, start_frame, prefit, measured, referenc
         if column in prefit:
             pre_s, pre_values = prefit[column]
             text = _curve_rms(results, column, prefit["_elements"][1], pre_values,
-                              measured_beat)
+                              beats[None], tables[None])
             axis.plot(pre_s, quantity.scale * pre_values, color=PREFIT_COLOUR,
                       linewidth=1.8, linestyle=":", zorder=2,
                       label=f"machine-knob model, un-fitted, rms {text}")
@@ -444,7 +451,20 @@ def _optics_figure(results, page, drawn, start_frame, prefit, measured, referenc
     return _save(figure, path)
 
 
-def _draw_measured_beat(axis, measured, plane, reference) -> None:
+def _measured_beat_column(table: pd.DataFrame, plane: str, reference: str) -> pd.Series | None:
+    column = f"beat_{plane}_{reference}"
+    return table[column] if not table.empty and column in table.columns else None
+
+
+def _source_style(page: Page, source: str | None, sources: dict[str, str | None]) -> tuple[str, str]:
+    """Colour and label suffix of the measured markers whose readout came from *source*."""
+    if source is None:
+        return "k", ""
+    first = next(slug for slug, value in sources.items() if value == source)
+    return case_colour(page, first), " (readout inverted)"
+
+
+def _draw_measured_beat(axis, measured, plane, reference, colour="k", tag="") -> None:
     for beat, beta, marker, style, name in (
         (f"beat_{plane}_{reference}", f"beta_{plane}", "o", {}, "from phase"),
         (f"beat_{plane}_amp_{reference}", f"beta_{plane}_amp", "^",
@@ -456,8 +476,8 @@ def _draw_measured_beat(axis, measured, plane, reference) -> None:
         axis.errorbar(
             measured["s"], 100 * measured[beat],
             yerr=_beat_error(measured, beta, f"beta_{plane}_{reference}"),
-            fmt=marker, color="k", markersize=5, zorder=4, elinewidth=0.9,
-            capsize=2.0, label=f"measured, {name}, rms {value:.1f}%", **style,
+            fmt=marker, color=colour, markersize=5, zorder=4, elinewidth=0.9,
+            capsize=2.0, label=f"measured{tag}, {name}, rms {value:.1f}%", **style,
         )
 
 
@@ -471,14 +491,14 @@ def _draw_measured_dispersion(axis, results: Results, plane: str) -> None:
                   capsize=2.0, label="measured, from momentum closed orbits")
 
 
-def _draw_measured_rdt(axis, measured, column) -> None:
+def _draw_measured_rdt(axis, measured, column, colour="k", tag="") -> None:
     series = _measured_rdt(measured, column)
     if series is None:
         return
     rdt = column.removeprefix("coupling_")
     axis.errorbar(measured["s"], series, yerr=measured.get(f"{rdt}_err"), fmt="o",
-                  color="k", markersize=5, zorder=4, elinewidth=0.9, capsize=2.0,
-                  label=f"measured (AC dipole), rms {metrics.rms(series):.2e}")
+                  color=colour, markersize=5, zorder=4, elinewidth=0.9, capsize=2.0,
+                  label=f"measured (AC dipole){tag}, rms {metrics.rms(series):.2e}")
 
 
 def residuals(results: Results, page: Page, output: Path) -> list[Path]:

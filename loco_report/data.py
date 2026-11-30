@@ -87,6 +87,17 @@ class Results:
     def measured_phase(self) -> pd.DataFrame:
         return measured_phase(self.campaign, self.positions)
 
+    def measured_source(self, case: str) -> str | None:
+        """*case* if its BPM readout was inverted in a separate measured-optics run, else ``None``."""
+        folder = self.campaign.optics_dir / "cases" / case
+        return case if (folder / "measured.parquet").exists() else None
+
+    def measured_optics_for(self, source: str | None) -> pd.DataFrame:
+        return measured_optics(self.campaign, self.positions, source)
+
+    def measured_phase_for(self, source: str | None) -> pd.DataFrame:
+        return measured_phase(self.campaign, self.positions, source)
+
     @cached_property
     def optics_summary(self) -> dict:
         return read_json(self.campaign.optics_dir / "summary.json")
@@ -155,9 +166,16 @@ def scoreboard(predictions: Path) -> pd.DataFrame:
     return pd.read_csv(path).set_index("option")
 
 
-def measured_optics(campaign: Campaign, positions: dict[str, float]) -> pd.DataFrame:
+def _optics_folder(campaign: Campaign, source: str | None) -> Path:
+    """Where the measured tables of *source* (a fit whose readout was inverted, or ``None``) live."""
+    return campaign.optics_dir / "cases" / source if source else campaign.optics_dir
+
+
+def measured_optics(
+    campaign: Campaign, positions: dict[str, float], source: str | None = None
+) -> pd.DataFrame:
     """The measured-optics table with each BPM's ``s`` from the model sequence."""
-    frame = read_parquet(campaign.optics_dir / "measured.parquet")
+    frame = read_parquet(_optics_folder(campaign, source) / "measured.parquet")
     if frame.empty:
         return frame
     by_name = {name.upper(): s for name, s in positions.items()}
@@ -165,9 +183,11 @@ def measured_optics(campaign: Campaign, positions: dict[str, float]) -> pd.DataF
     return frame.sort_values("s")
 
 
-def measured_phase(campaign: Campaign, positions: dict[str, float]) -> pd.DataFrame:
+def measured_phase(
+    campaign: Campaign, positions: dict[str, float], source: str | None = None
+) -> pd.DataFrame:
     """The measured BPM-to-BPM phase-advance table, at the downstream BPM's ``s``."""
-    frame = read_parquet(campaign.optics_dir / "measured_phase.parquet")
+    frame = read_parquet(_optics_folder(campaign, source) / "measured_phase.parquet")
     if frame.empty:
         return frame
     by_name = {name.upper(): s for name, s in positions.items()}

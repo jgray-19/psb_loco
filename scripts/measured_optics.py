@@ -22,6 +22,11 @@ Products, per campaign, under ``results/optics/<slug>/``:
 ``measured.parquet``       per-BPM measured beta, all three model betas, all three beatings
 ``measured_phase.parquet`` per-BPM-pair measured phase advance, all three model advances, all three beatings
 ``summary.json``           every number the report pages quote
+
+With ``--case <fit>`` the same chain runs on the reference folder with that fit's BPM gains and
+rolls inverted in the cleaned turn-by-turn data before harpy; harpy/omc3 products go to
+``<folder>/driven_<fit>/`` and ``<folder>/free_<fit>/``, the three tables above to
+``cases/<fit>/``. Fits without a fitted readout use the uncorrected products.
 """
 
 from __future__ import annotations
@@ -53,10 +58,10 @@ from loco_common.optics_reproducibility import REPLICAS, apply_bootstrap_errors
 
 logger = logging.getLogger(__name__)
 
-#: Fits whose BPM gains can be divided out of the turn-by-turn data (a BPM roll mixes the planes, so it cannot).
+#: Fits whose BPM gains (and rolls) are inverted in the turn-by-turn data.
 GAIN_CASES = tuple(
     case for _, case, _ in LOCO_OPTICS_FITS
-    if "g" in parse_case(case).family_list and "r" not in parse_case(case).family_list
+    if "g" in parse_case(case).family_list
 )
 
 from psb_md.acd_config import (  # noqa: E402
@@ -396,6 +401,8 @@ def analyse_folder(
     args: argparse.Namespace,
     *,
     optics: bool,
+    readout: dict[str, float] | None = None,
+    tag: str = "",
 ) -> dict[str, object]:
     """One driven-tune setting: the drive always, the (hour-long) optics chain only if *optics*."""
     from psb_md.driven_tune_measurement import (
@@ -409,7 +416,7 @@ def analyse_folder(
     )
 
     root = campaign.optics_dir / name
-    model_dir, driven_dir, free_dir = root / "omc3_model", root / "driven", root / "free"
+    model_dir, driven_dir, free_dir = root / "omc3_model", root / f"driven{tag}", root / f"free{tag}"
     root.mkdir(parents=True, exist_ok=True)
 
     # Both tunes come from the same per-orbit scan point (natural tune moves ~2e-3 per mm).
@@ -451,6 +458,7 @@ def analyse_folder(
             start_turn=args.start_turn,
             window=args.window,
             preprocessing=preprocessing_for(args),
+            bpm_readout=readout or None,
         )
         run_driven_compensated_optics_from_lin_files(
             driven_dir / "lin_files", model_dir, free_dir, compensation="equation"
@@ -472,51 +480,13 @@ def analyse_folder(
     }
 
 
-def gain_corrected_optics(campaign: Campaign, case: str, args: argparse.Namespace) -> Path:
-    """Rerun harpy and omc3 on the reference folder with *case*'s fitted BPM gains divided out of the turn-by-turn data.
-
-    Writes ``driven_<case>/``, ``free_<case>/`` and ``measured_<case>.parquet`` beside the ungained products.
-    """
-    from psb_md.hio_analysis import (  # noqa: PLC0415
-        run_acd_phase_analysis,
-        run_driven_compensated_optics_from_lin_files,
-    )
-
-    summary = json.loads((campaign.optics_dir / "summary.json").read_text())
-    name = summary["reference_folder"]
-    drive = summary["folders"][name]["drive"]
-    measured_drive = (drive["measured_qxd"], drive["measured_qyd"])
-    root = campaign.optics_dir / name
-    model_dir, driven_dir, free_dir = root / "omc3_model", root / f"driven_{case}", root / f"free_{case}"
+def case_readout(campaign: Campaign, case: str) -> dict[str, float]:
+    """*case*'s fitted ``bpmgain.<plane>.<BPM>`` and ``bpmroll.<BPM>`` values."""
     table = pd.read_csv(fit_mode_by_slug("multi").results_root(campaign) / case / "gains.csv")
-    gains = {
+    return {
         row.parameter: float(row.value)
-        for row in table.itertuples() if row.parameter.startswith("bpmgain.")
+        for row in table.itertuples() if row.parameter.startswith(("bpmgain.", "bpmroll."))
     }
-    orbit = folder_to_orbit_map()[name]
-    natural = orbit_natural_tunes(orbit, campaign.machine_config)
-    folder = campaign.acd_dirs[name]
-    if args.force or not (free_dir / "beta_phase_x.tfs").exists():
-        files = sorted(folder.glob("*.sdds"))[: args.limit or None]
-        run_acd_phase_analysis(
-            files, model_dir, driven_dir,
-            machine_config=campaign.machine_config, orbit=orbit,
-            nat_tunes=natural, drv_tunes=measured_drive,
-            start_turn=args.start_turn, window=args.window,
-            preprocessing=preprocessing_for(args), bpm_gains=gains,
-        )
-        run_driven_compensated_optics_from_lin_files(
-            driven_dir / "lin_files", model_dir, free_dir, compensation="equation"
-        )
-    measured = measured_optics_frame(free_dir)
-    if args.bootstrap_replicas:
-        measured = apply_bootstrap_errors(
-            measured, root, measured_optics_frame,
-            replicas=args.bootstrap_replicas, driven=f"driven_{case}",
-        )
-    output = campaign.optics_dir / f"measured_{case}.parquet"
-    measured.to_parquet(output)
-    return output
 
 
 def beat_statistics(measured: pd.Series, model: pd.Series) -> dict[str, float]:
@@ -576,7 +546,12 @@ def phase_beat_frame(free_dir: Path, bpms_by_model: dict[str, pd.DataFrame]) -> 
     return pd.concat(blocks, axis=1)
 
 
-def analyse_campaign(campaign: Campaign, args: argparse.Namespace) -> dict[str, object]:
+def analyse_campaign(
+    campaign: Campaign, args: argparse.Namespace, case: str | None = None
+) -> dict[str, object]:
+    readout = case_readout(campaign, case) if case else {}
+    tag = f"_{case}" if case else ""
+    out_dir = campaign.optics_dir / "cases" / case if case else campaign.optics_dir
     accelerator = build_accelerator(args.sequence_file)
     chroma = read_chroma_summary(campaign.chroma_file, accelerator)
     measured_natural = (chroma["QH"], chroma["QV"])
@@ -588,9 +563,10 @@ def analyse_campaign(campaign: Campaign, args: argparse.Namespace) -> dict[str, 
     folders = {
         name: analyse_folder(
             campaign, name, folder, args,
-            optics=name == reference,
+            optics=name == reference, readout=readout, tag=tag,
         )
         for name, folder in campaign.acd_dirs.items()
+        if not case or name == reference
     }
 
     # Fit start model, and the same lattice tune-matched.
@@ -609,6 +585,7 @@ def analyse_campaign(campaign: Campaign, args: argparse.Namespace) -> dict[str, 
             campaign.optics_dir / reference,
             measured_optics_frame,
             replicas=args.bootstrap_replicas,
+            driven=f"driven{tag}",
         )
 
     model_beta = pd.DataFrame(
@@ -638,14 +615,14 @@ def analyse_campaign(campaign: Campaign, args: argparse.Namespace) -> dict[str, 
                     frame[f"beat_{plane}{suffix}_{reference_model}"] = (
                         frame[f"beta_{plane}{suffix}"] / frame[column] - 1.0
                     )
-    campaign.optics_dir.mkdir(parents=True, exist_ok=True)
-    frame.to_parquet(campaign.optics_dir / "measured.parquet")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    frame.to_parquet(out_dir / "measured.parquet")
 
     phase_frame = phase_beat_frame(
         free_dir, {"loco_model": start["bpms"], "matched_model": matched["bpms"]}
     )
     if phase_frame is not None:
-        phase_frame.to_parquet(campaign.optics_dir / "measured_phase.parquet")
+        phase_frame.to_parquet(out_dir / "measured_phase.parquet")
 
     summary: dict[str, object] = {
         "campaign": campaign.slug,
@@ -728,7 +705,7 @@ def analyse_campaign(campaign: Campaign, args: argparse.Namespace) -> dict[str, 
             else {}
         ),
     }
-    (campaign.optics_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     logger.info(
         "%s: model tune %.4f / %.4f against a machine measured at %.4f / %.4f "
         "(%+.4f / %+.4f); beta-beat vs the LOCO model %.1f%% / %.1f%% rms, vs the "
@@ -782,20 +759,17 @@ def main() -> None:
         help="Kick resamples behind the measured optics error bars; 0 keeps omc3's own.",
     )
     parser.add_argument(
-        "--gain-fit", nargs="+", choices=GAIN_CASES, default=None,
-        help="Instead of the usual analysis, rerun harpy and omc3 on the reference folder with "
-             "these fits' BPM gains divided out of the turn-by-turn data.",
+        "--case", nargs="+", choices=GAIN_CASES, default=[None],
+        help="Fits whose BPM gains and rolls are inverted in the turn-by-turn data before harpy; "
+             "default is the uncorrected analysis.",
     )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
     for slug in args.campaign:
         campaign = campaign_by_slug(slug)
-        if args.gain_fit:
-            for case in args.gain_fit:
-                gain_corrected_optics(campaign, case, args)
-        else:
-            analyse_campaign(campaign, args)
+        for case in args.case:
+            analyse_campaign(campaign, args, case)
 
 
 if __name__ == "__main__":
