@@ -7,7 +7,7 @@ Nothing on a results page is typed by hand: tables and figures are computed from
 `scripts/refresh_docs.sh <direction>` runs all of it. Per campaign (`--campaign <slug>`):
 
 ```bash
-python scripts/measured_optics.py --campaign <slug> --optics-folders all   # harpy + omc3, ~1 h per folder
+python scripts/measured_optics.py --campaign <slug>                        # harpy + omc3 on the 0mm folder, ~1 h
 python scripts/run_campaign_fits.py --campaign <slug>                      # multi-momentum; fits the single-momentum warm starts itself
 python scripts/predict_loco.py --campaign <slug>                           # scores each fit
 python scripts/predict_loco.py --campaign <slug> --merge                   # scoreboard.csv

@@ -65,13 +65,13 @@ rm -rf "docs/assets/figures/scenarios/${DIRECTION}" "results/cross_campaign/${DI
 
 # Stage 1: measured optics, first, one independent process per campaign -- each
 # writes only under results/optics/<campaign>/, so these can run at once. Every
-# RF folder gets the full cleaned harpy/omc3 chain (--optics-folders all, about
-# an hour per folder). This is also where each campaign's scan cache
+# campaign gets the full cleaned harpy/omc3 chain on its on-momentum folder
+# (about an hour). This is also where each campaign's scan cache
 # (data/<campaign>_scan_*.parquet) is rebuilt, before any later stage reads it
 # concurrently.
 pids=""
 for campaign in $CAMPAIGNS; do
-    run "measured_optics_${campaign}" "$PYTHON" scripts/measured_optics.py --campaign "$campaign" --optics-folders all &
+    run "measured_optics_${campaign}" "$PYTHON" scripts/measured_optics.py --campaign "$campaign" &
     pids="$pids $!"
 done
 wait_all measured_optics

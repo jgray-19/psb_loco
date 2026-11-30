@@ -41,7 +41,7 @@ PSB ring 3 · AC-dipole turn-by-turn and the tune/chroma scan · 4 machine confi
     | `0mm` | 0.229401 / 0.131597 | 0.2294 / 0.1316 | 3.2e-07 / 6.9e-07 | 30 |
     | `2mm` | 0.225402 / 0.123496 | 0.2254 / 0.1235 | 9.4e-07 / 2.4e-06 | 30 |
 
-    Optics from `m2mm`.
+    Optics from `0mm`.
 
 === "Inverted tunes, sextupoles on"
 
@@ -51,7 +51,7 @@ PSB ring 3 · AC-dipole turn-by-turn and the tune/chroma scan · 4 machine confi
     | `0mm` | 0.229802 / 0.131895 | 0.2298 / 0.1319 | 5.4e-07 / 1.2e-06 | 30 |
     | `2mm` | 0.225802 / 0.123494 | 0.2258 / 0.1235 | 5.0e-07 / 1.6e-06 | 30 |
 
-    Optics from `m2mm`.
+    Optics from `0mm`.
 
 ## Across configurations
 

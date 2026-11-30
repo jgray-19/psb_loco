@@ -21,7 +21,7 @@ PSB ring 3 · AC-dipole turn-by-turn and the tune/chroma scan · 4 machine confi
     | `0mm` | 0.169601 / 0.232495 | 0.1696 / 0.2325 | 4.6e-07 / 2.2e-06 | 32 |
     | `2mm` | 0.165201 / 0.224596 | 0.1652 / 0.2246 | 4.0e-07 / 1.6e-06 | 36 |
 
-    Optics from `2mm`.
+    Optics from `0mm`.
 
 === "Normal tunes, QDE14 error"
 
@@ -31,7 +31,7 @@ PSB ring 3 · AC-dipole turn-by-turn and the tune/chroma scan · 4 machine confi
     | `0mm` | 0.169301 / 0.232696 | 0.1693 / 0.2327 | 4.6e-07 / 1.7e-06 | 30 |
     | `2mm` | 0.165201 / 0.224294 | 0.1652 / 0.2243 | 6.1e-07 / 2.1e-06 | 36 |
 
-    Optics from `m2mm`.
+    Optics from `0mm`.
 
 === "Normal tunes, QDE14+QDE3 error"
 
@@ -41,7 +41,7 @@ PSB ring 3 · AC-dipole turn-by-turn and the tune/chroma scan · 4 machine confi
     | `0mm` | 0.169601 / 0.232395 | 0.1696 / 0.2324 | 3.9e-07 / 1.4e-06 | 26 |
     | `2mm` | 0.165401 / 0.224196 | 0.1654 / 0.2242 | 2.4e-07 / 1.2e-06 | 22 |
 
-    Optics from `m2mm`.
+    Optics from `0mm`.
 
 === "Normal tunes, sextupoles on"
 
@@ -51,7 +51,7 @@ PSB ring 3 · AC-dipole turn-by-turn and the tune/chroma scan · 4 machine confi
     | `0mm` | 0.169801 / 0.232496 | 0.1698 / 0.2325 | 3.4e-07 / 1.4e-06 | 29 |
     | `2mm` | 0.165401 / 0.224295 | 0.1654 / 0.2243 | 6.1e-07 / 2.2e-06 | 34 |
 
-    Optics from `2mm`.
+    Optics from `0mm`.
 
 ## Across configurations
 

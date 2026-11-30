@@ -79,6 +79,9 @@ PRODUCTION_PREPROCESSING = TbtPreprocessing(
     cleaning_method="svd",
 )
 
+#: The on-momentum folder: the published optics come from it alone (dispersion is from the closed orbits).
+REFERENCE_FOLDER = "0mm"
+
 #: Turn window handed to harpy.
 DEFAULT_START_TURN = 2500
 DEFAULT_WINDOW = 7500
@@ -579,23 +582,13 @@ def analyse_campaign(campaign: Campaign, args: argparse.Namespace) -> dict[str, 
     measured_natural = (chroma["QH"], chroma["QV"])
     measured_chroma = (chroma["QPH"], chroma["QPV"])
 
-    # Reference folder: named, or the one with the most acquisitions.
-    files_per_folder = {
-        name: len(sorted(folder.glob("*.sdds")))
-        for name, folder in campaign.acd_dirs.items()
-    }
-    reference = args.reference or max(files_per_folder, key=files_per_folder.get)
-    if reference not in campaign.acd_dirs:
-        raise SystemExit(
-            f"--reference {reference!r} is not a folder of the {campaign.slug} campaign; "
-            f"expected one of {sorted(campaign.acd_dirs)}"
-        )
+    reference = REFERENCE_FOLDER
     loco_model = build_model(sequence_file=args.sequence_file, campaign=campaign)
     check_acd_folder_momenta(campaign, loco_model, limit=args.limit)
     folders = {
         name: analyse_folder(
             campaign, name, folder, args,
-            optics=args.optics_folders == "all" or name == reference,
+            optics=name == reference,
         )
         for name, folder in campaign.acd_dirs.items()
     }
@@ -769,11 +762,6 @@ def main() -> None:
         "--limit", type=int, default=0,
         help="Use only the first N acquisitions of each folder; 0 (the default) uses all.",
     )
-    parser.add_argument(
-        "--reference", default=None,
-        help="Which driven-tune folder the published optics come from; default is "
-             "whichever has the most acquisitions.",
-    )
     parser.add_argument("--no-demodulate", action="store_true",
                         help="Skip dividing out the drive's amplitude envelope.")
     parser.add_argument("--no-energy-motion", action="store_true",
@@ -784,11 +772,6 @@ def main() -> None:
         "--tbt-cleaning", default=PRODUCTION_PREPROCESSING.cleaning_method,
         choices=("ssa", "svd", "intra-average", "none"),
         help="Denoising axis; the production chain's is SSA, per BPM.",
-    )
-    parser.add_argument(
-        "--optics-folders", choices=("reference", "all"), default="reference",
-        help="Run the harpy/omc3 chain on the reference folder only (the default, "
-             "about an hour) or on every driven-tune folder.",
     )
     parser.add_argument(
         "--force", action="store_true",
